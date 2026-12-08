@@ -1,5 +1,7 @@
 # AICAforge
 
+<p><img height="96" src="./docs/img/aicaforge.svg" alt="AICAforge logo" /></p>
+
 Standalone native/offline audio authoring for Dreamcast's Yamaha AICA.
 MIDI/SF2/PCM, N64 CSeq/ALBank and Sega MultiPCM VGM/VGZ become AFB sample banks,
 AFX register flows and optional AFC/AFV/AFI sidecars. Bank merging, sample
