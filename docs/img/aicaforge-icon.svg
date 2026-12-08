@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img" aria-labelledby="title">
+<title id="title">AICAforge</title>
+<defs><linearGradient id="notes" x1="22" y1="0" x2="64" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#ff6a33"/></linearGradient><linearGradient id="fade" x1="12" y1="0" x2="62" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient><mask id="staff-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"><rect width="200" height="200" fill="url(#fade)"/></mask><clipPath id="before-roller"><rect width="69.5" height="200"/></clipPath></defs>
+<rect width="200" height="200" rx="46" fill="#141a2e"/>
+<g transform="translate(14,14) scale(.86)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path mask="url(#staff-fade)" stroke="#eef1f8" stroke-width="2.5" stroke-opacity=".3" d="M12,76H68M12,88H68M12,100H68M12,112H68M12,124H68"/>
+  <g clip-path="url(#before-roller)">
+  <ellipse cx="35" cy="118" rx="6.4" ry="4.7" transform="rotate(-20 35 118)" fill="url(#notes)" stroke="none"/>
+  <ellipse cx="52" cy="106" rx="6.4" ry="4.7" transform="rotate(-20 52 106)" fill="url(#notes)" stroke="none"/>
+  <ellipse cx="69" cy="94" rx="6.4" ry="4.7" transform="rotate(-20 69 94)" fill="url(#notes)" stroke="none"/>
+  <path stroke="url(#notes)" stroke-width="4.25" stroke-linecap="butt" d="M39.1,118.03V87.53"/>
+  <path stroke="url(#notes)" stroke-width="4.25" stroke-linecap="butt" d="M56.1,106.03V75.53"/>
+  <path stroke="url(#notes)" stroke-width="4.25" stroke-linecap="butt" d="M73.1,94.03V63.53"/>
+  <path fill="url(#notes)" stroke="url(#notes)" stroke-width="1.6" stroke-linejoin="round" d="M37.78,84.96L74.43,59.09L74.43,66.09L37.78,91.96Z"/>
+  </g>
+  <rect x="72" y="46" width="20" height="108" rx="10" stroke="#eef1f8" stroke-width="6.25"/>
+  <path stroke="#eef1f8" stroke-width="6.25" d="M82,46V36M82,154V164"/>
+  <path stroke="#eef1f8" stroke-width="6.25" d="M92,56H164Q172,56 172,64V136Q172,144 164,144H92"/>
+  <path stroke="#eef1f8" stroke-width="2.5" stroke-opacity=".16" d="M98,76H166M98,88H166M98,100H166M98,112H166M98,124H166"/>
+  <circle cx="102" cy="64" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="102" cy="136" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="114" cy="64" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="114" cy="136" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="126" cy="64" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="126" cy="136" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="138" cy="64" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="138" cy="136" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="150" cy="64" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="150" cy="136" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="162" cy="64" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="162" cy="136" r="2.25" fill="#eef1f8" fill-opacity=".45" stroke="none"/>
+  <circle cx="102" cy="112" r="3.75" fill="#ff6a33" stroke="none"/>
+  <circle cx="114" cy="88" r="3.75" fill="#ff6a33" stroke="none"/>
+  <circle cx="126" cy="100" r="3.75" fill="#ff6a33" stroke="none"/>
+  <circle cx="138" cy="76" r="3.75" fill="#ff6a33" stroke="none"/>
+  <circle cx="150" cy="124" r="3.75" fill="#ff6a33" stroke="none"/>
+  <path stroke="#eef1f8" stroke-width="6.25" stroke-opacity=".85" d="M110,112H116M122,88H128M134,100H142M146,76H160M158,124H162"/>
+</g>
+</svg>

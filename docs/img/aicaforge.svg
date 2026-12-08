@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 928 240" width="928" height="240" role="img" aria-labelledby="title">
+<title id="title">AICAforge</title>
+<style>
+.ink{stroke:#141a2e}.ink-fill{fill:#141a2e}.word{stroke:#ff6a33}
+@media (prefers-color-scheme: dark){.ink{stroke:#eef1f8}.ink-fill{fill:#eef1f8}.word{stroke:#ff8a4c}}
+</style>
+<defs><linearGradient id="notes" x1="22" y1="0" x2="64" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#ff6a33"/></linearGradient><linearGradient id="fade" x1="12" y1="0" x2="62" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient><mask id="staff-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"><rect width="200" height="200" fill="url(#fade)"/></mask><clipPath id="before-roller"><rect width="69.5" height="200"/></clipPath></defs>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path mask="url(#staff-fade)" class="ink" stroke-width="2" stroke-opacity=".3" d="M12,76H68M12,88H68M12,100H68M12,112H68M12,124H68"/>
+  <g clip-path="url(#before-roller)">
+  <ellipse cx="35" cy="118" rx="6.4" ry="4.7" transform="rotate(-20 35 118)" fill="url(#notes)" stroke="none"/>
+  <ellipse cx="52" cy="106" rx="6.4" ry="4.7" transform="rotate(-20 52 106)" fill="url(#notes)" stroke="none"/>
+  <ellipse cx="69" cy="94" rx="6.4" ry="4.7" transform="rotate(-20 69 94)" fill="url(#notes)" stroke="none"/>
+  <path stroke="url(#notes)" stroke-width="3.4" stroke-linecap="butt" d="M39.53,118.03V86.83"/>
+  <path stroke="url(#notes)" stroke-width="3.4" stroke-linecap="butt" d="M56.53,106.03V74.83"/>
+  <path stroke="url(#notes)" stroke-width="3.4" stroke-linecap="butt" d="M73.53,94.03V62.83"/>
+  <path fill="url(#notes)" stroke="url(#notes)" stroke-width="1.6" stroke-linejoin="round" d="M38.63,84.66L74.43,59.39L74.43,64.99L38.63,90.26Z"/>
+  </g>
+  <rect x="72" y="46" width="20" height="108" rx="10" class="ink" stroke-width="5"/>
+  <path class="ink" stroke-width="5" d="M82,46V36M82,154V164"/>
+  <path class="ink" stroke-width="5" d="M92,56H164Q172,56 172,64V136Q172,144 164,144H92"/>
+  <path class="ink" stroke-width="2" stroke-opacity=".16" d="M98,76H166M98,88H166M98,100H166M98,112H166M98,124H166"/>
+  <circle cx="102" cy="64" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="102" cy="136" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="114" cy="64" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="114" cy="136" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="126" cy="64" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="126" cy="136" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="138" cy="64" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="138" cy="136" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="150" cy="64" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="150" cy="136" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="162" cy="64" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="162" cy="136" r="1.8" class="ink-fill" fill-opacity=".45" stroke="none"/>
+  <circle cx="102" cy="112" r="3" fill="#ff6a33" stroke="none"/>
+  <circle cx="114" cy="88" r="3" fill="#ff6a33" stroke="none"/>
+  <circle cx="126" cy="100" r="3" fill="#ff6a33" stroke="none"/>
+  <circle cx="138" cy="76" r="3" fill="#ff6a33" stroke="none"/>
+  <circle cx="150" cy="124" r="3" fill="#ff6a33" stroke="none"/>
+  <path class="ink" stroke-width="5" stroke-opacity=".85" d="M110,112H116M122,88H128M134,100H142M146,76H160M158,124H162"/>
+  <g class="ink" stroke-width="11">
+    <path transform="translate(236,54) scale(.92)" d="M0,100 L34,0 L68,100 M14,64 L54,64"/>
+    <path transform="translate(322.48,54) scale(.92)" d="M0,0 L0,100"/>
+    <path transform="translate(346.4,54) scale(.92)" d="M83.5,12.8 A50,50 0 1 0 83.5,87.2"/>
+    <path transform="translate(447.1,54) scale(.92)" d="M0,100 L34,0 L68,100 M14,64 L54,64"/>
+  </g>
+  <g class="word" stroke-width="11">
+    <path transform="translate(537.58,54) scale(.92)" d="M10,100 L10,30 A26,26 0 0 1 36,4 L42,4 M-6,42 L34,42"/>
+    <path transform="translate(594.62,54) scale(.92)" d="M33,34 A33,33 0 1 0 33.01,34"/>
+    <path transform="translate(677.42,54) scale(.92)" d="M0,100 V38 M0,64 A28,28 0 0 1 28,36 H36"/>
+    <path transform="translate(732.62,54) scale(.92)" d="M33,34 A33,33 0 1 0 33.01,34 M66,38 V104 A31,30 0 0 1 8,122"/>
+    <path transform="translate(815.42,54) scale(.92)" d="M2,67 H66 A33,33 0 1 0 56.3,90.3"/>
+  </g>
+</g>
+</svg>
