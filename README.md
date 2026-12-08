@@ -1,3 +1,5 @@
+# AICAforge
+
 <p><img height="96" src="./docs/img/aicaforge.svg" alt="AICAforge logo" /></p>
 
 Standalone native/offline audio authoring for Dreamcast's Yamaha AICA.
