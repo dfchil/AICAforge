@@ -425,8 +425,13 @@ Each layer of a note's program plays the first split that matches the key and
 velocity. The pitch follows the split's base key and fine tune and the
 channel's bend, with each layer's bend range. The level follows velocity,
 volume (CC7) and expression (CC11) through the bank's level curves, and the
-pan is the split's own moved by CC10, as Manatee's table gives it. CC120 and
-CC123 key off, and CC121 resets expression and bend. Tempo changes, references
+pan is the split's own moved by CC10, as Manatee's table gives it. CC64 is
+the driver's hold pedal: with bit 0x40 in its value it holds the voices whose
+keys are down and those to come, and their key-offs wait until it comes up.
+CC123 keys off the voices it doesn't hold and CC120 all of them. CC121 resets
+expression and bend and lets the pedal up for the notes to come, while the
+voices it holds stay held. A flow keys off what the pedal still holds where
+its sequence ends. Tempo changes, references
 and step and gate extensions are followed, at 1000 ticks per second. A voice
 takes a free AICA channel, else the one that falls silent soonest (a steal).
 It holds the channel until its release ends, or until a one-shot sample ends.
@@ -448,8 +453,8 @@ the same times to come, and the song plays up to that earlier pass, then the
 passes from it to the repeat again and again. A loop whose passes don't repeat
 so within 64 plays once in a flow. Such a song never ends by itself: a player
 stops it, as a game stops the port (`sdMidiStop`). Sonic Adventure 2 holds a
-port this way: a sound, then a loop with nothing in it, so that the port
-plays until the game stops it.
+port this way: the pedal down, a sound, then a loop with nothing in it, so
+that the sound plays on, without a key-off, until the game stops it.
 
 ## Output and resource budgets
 

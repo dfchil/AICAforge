@@ -46,7 +46,10 @@ enum {
     PAN_STEP_MASK = 0x0f, PAN_LEFT = 0x10, PAN_STEPS = 15, PAN_MIDDLE = 64, PAN_HELD = 16,
     MIDI_MAX = 127, BEND_MIDDLE = 0x2000, BEND_SHIFT = 7,
     CONTROL_BANK = 0, CONTROL_BANK_LOW = 32, CONTROL_VOLUME = 7, CONTROL_PAN = 10,
-    CONTROL_EXPRESSION = 11, CONTROL_SOUND_OFF = 120, CONTROL_RESET = 121, CONTROL_NOTES_OFF = 123,
+    CONTROL_EXPRESSION = 11, CONTROL_HOLD = 64, CONTROL_SOUND_OFF = 120, CONTROL_RESET = 121,
+    CONTROL_NOTES_OFF = 123,
+    /* CC64's value holds the channel's voices where it has this bit, as the driver reads it */
+    HOLD_DOWN = 0x40,
     RATE = 44100, ONE = 65536, CENTS_OCTAVE = 1200, CENTS_SEMITONE = 100, CENTS_STEP = 25,
     ONE_SHOT_SLACK_MS = 50, RELEASE_MOST_MS = 8000,
     CHANNELS = 16, NONE = -1, DEAD = 0xff
@@ -99,16 +102,20 @@ typedef struct {
 } zone_source_t;
 
 typedef struct {
-    uint8_t bank, program, volume, expression, pan;
+    uint8_t bank, program, volume, expression, pan, hold;
     uint16_t bend;
 } channel_t;
+
+/* The key-off of a voice that CC64 holds: none, until the pedal comes up. */
+#define HELD UINT32_MAX
 
 typedef struct {
     const programs_t *programs; /* the bank it plays from */
     const split_t *split;
     /* busy: until it falls silent, its release after its key-off, or its
-     * sample's end where that comes sooner */
-    uint32_t zone, start, keyoff, busy, release, sample_end;
+     * sample's end where that comes sooner. key_up: when its key comes up,
+     * which keys it off unless CC64 holds it, when its key-off is HELD */
+    uint32_t zone, start, keyoff, busy, release, sample_end, key_up;
     int32_t keyoff_event;
     uint8_t channel, source, key, velocity, bend_up, bend_down;
 } voice_t;
@@ -635,7 +642,7 @@ static int sounding(const builder_t *b, uint32_t v, uint32_t tick) {
 }
 
 static uint32_t voice_busy(const voice_t *voice) {
-    uint32_t end = voice->keyoff + voice->release;
+    uint32_t end = voice->keyoff > UINT32_MAX - voice->release ? UINT32_MAX : voice->keyoff + voice->release;
     return voice->sample_end < end ? voice->sample_end : end;
 }
 
@@ -648,8 +655,17 @@ static void key_off(builder_t *b, uint32_t v, uint32_t tick) {
     if (voice->keyoff_event != NONE) b->events[voice->keyoff_event].tick = tick;
 }
 
+/* hold voice v, whose key is down at tick, until the pedal comes up */
+static void hold(builder_t *b, uint32_t v, uint32_t tick) {
+    voice_t *voice = &b->voices[v];
+    if (voice->keyoff <= tick || voice->keyoff == HELD) return;
+    voice->keyoff = HELD;
+    voice->busy = voice_busy(voice);
+    if (voice->keyoff_event != NONE) b->events[voice->keyoff_event].tick = HELD;
+}
+
 /* a channel for a voice at tick: a free one, else the one whose voice ends
- * soonest. The voice it takes keys off no more */
+ * soonest. The voice it takes keys off no more, and a held one ends there */
 static uint8_t channel_take(builder_t *b, uint32_t tick) {
     int chosen = -1;
     for (int c = 0; c < AFX_MAX_FLOW_CHANNELS; ++c) {
@@ -661,6 +677,7 @@ static uint8_t channel_take(builder_t *b, uint32_t tick) {
         voice_t *voice = &b->voices[previous];
         if (voice->busy > tick) ++b->report.steals;
         if (voice->keyoff > tick && voice->keyoff_event != NONE) b->events[voice->keyoff_event].opcode = DEAD;
+        if (voice->keyoff == HELD) { voice->keyoff = tick; voice->busy = voice_busy(voice); }
     }
     if ((uint32_t)chosen + 1u > b->report.channels) b->report.channels = (uint32_t)chosen + 1u;
     return (uint8_t)chosen;
@@ -719,9 +736,10 @@ static int note_on(builder_t *b, programs_t *cache, const afx_mlt_unit_t *banks,
             if (grow((void **)&b->voices, &b->voice_capacity, b->voice_count, sizeof(*b->voices))) return -1;
             uint32_t v = b->voice_count++;
             voice_t *voice = &b->voices[v];
-            *voice = (voice_t){.programs = programs, .split = split, .zone = zone, .start = tick, .keyoff = keyoff,
-                               .source = m->channel, .key = m->first, .velocity = m->second,
-                               .bend_up = layer->bend_up, .bend_down = layer->bend_down};
+            *voice = (voice_t){.programs = programs, .split = split, .zone = zone, .start = tick,
+                               .keyoff = channel->hold ? HELD : keyoff, .key_up = keyoff, .source = m->channel,
+                               .key = m->first, .velocity = m->second, .bend_up = layer->bend_up,
+                               .bend_down = layer->bend_down};
             int32_t cents = voice_cents(voice, channel);
             voice->release = release_ms(split, cents);
             voice->sample_end = (split->control & CONTROL_LOOP) ? UINT32_MAX : tick + sample_ms(split, cents);
@@ -736,7 +754,7 @@ static int note_on(builder_t *b, programs_t *cache, const afx_mlt_unit_t *banks,
                      (1u << AFX_FIELD_PITCH) | (1u << AFX_FIELD_DIRECT) | (1u << AFX_FIELD_MIX), fields))
                 return -1;
             voice->keyoff_event = (int32_t)b->count;
-            if (emit(b, keyoff, AFX_OP_KEYOFF, voice->channel, 0, 0, NULL)) return -1;
+            if (emit(b, voice->keyoff, AFX_OP_KEYOFF, voice->channel, 0, 0, NULL)) return -1;
             ++b->report.voices;
             played = 1;
             break;
@@ -753,11 +771,29 @@ static int control(builder_t *b, const message_t *m, uint32_t tick) {
     case CONTROL_VOLUME: channel->volume = m->second; return channel_patch(b, m->channel, tick, 1u << AFX_FIELD_MIX);
     case CONTROL_EXPRESSION: channel->expression = m->second; return channel_patch(b, m->channel, tick, 1u << AFX_FIELD_MIX);
     case CONTROL_PAN: channel->pan = m->second; return channel_patch(b, m->channel, tick, 1u << AFX_FIELD_DIRECT);
+    case CONTROL_HOLD:
+        /* the pedal: down, it holds the voices whose keys are down and those
+         * to come; up, it keys off those whose keys have come up */
+        channel->hold = (m->second & HOLD_DOWN) != 0;
+        for (uint32_t v = 0; v < b->voice_count; ++v) {
+            voice_t *voice = &b->voices[v];
+            if (voice->source != m->channel || b->owner[voice->channel] != (int32_t)v) continue;
+            if (channel->hold) hold(b, v, tick);
+            else if (voice->keyoff == HELD) key_off(b, v, voice->key_up > tick ? voice->key_up : tick);
+        }
+        return 0;
     case CONTROL_SOUND_OFF: case CONTROL_NOTES_OFF:
-        for (uint32_t v = 0; v < b->voice_count; ++v)
-            if (b->voices[v].source == m->channel && sounding(b, v, tick)) key_off(b, v, tick);
+        /* all notes off lets a held voice sound on; all sound off doesn't */
+        for (uint32_t v = 0; v < b->voice_count; ++v) {
+            voice_t *voice = &b->voices[v];
+            if (voice->source != m->channel || !sounding(b, v, tick)) continue;
+            if (voice->key_up > tick) voice->key_up = tick;
+            if (m->first == CONTROL_SOUND_OFF || voice->keyoff != HELD) key_off(b, v, tick);
+        }
         return 0;
     case CONTROL_RESET:
+        /* the pedal comes up for the notes to come; the held ones stay held */
+        channel->hold = 0;
         channel->expression = MIDI_MAX; channel->bend = BEND_MIDDLE;
         return channel_patch(b, m->channel, tick, (1u << AFX_FIELD_MIX) | (1u << AFX_FIELD_PITCH));
     default:
@@ -794,7 +830,7 @@ static int play(builder_t *b, programs_t *cache, const afx_mlt_unit_t *banks, ui
  * at tick already (in any order), each channel's controls, and each AICA
  * channel's voice, with its times from tick. Two passes that start alike
  * play alike. */
-enum { STATE_CHANNEL = 6, STATE_VOICE = 12,
+enum { STATE_CHANNEL = 7, STATE_VOICE = 13,
        STATE_WORDS = 3 + CHANNELS * STATE_CHANNEL + AFX_MAX_FLOW_CHANNELS * STATE_VOICE, PASSES_MOST = 64 };
 
 static void state_at(const builder_t *b, uint32_t tick, uint32_t tempo, uint32_t *s) {
@@ -815,7 +851,7 @@ static void state_at(const builder_t *b, uint32_t tick, uint32_t tempo, uint32_t
     for (int c = 0; c < CHANNELS; ++c) {
         const channel_t *channel = &b->channels[c];
         *s++ = channel->bank; *s++ = channel->program; *s++ = channel->volume;
-        *s++ = channel->expression; *s++ = channel->pan; *s++ = channel->bend;
+        *s++ = channel->expression; *s++ = channel->pan; *s++ = channel->bend; *s++ = channel->hold;
     }
     for (int c = 0; c < AFX_MAX_FLOW_CHANNELS; ++c) {
         const voice_t *voice = b->owner[c] == NONE ? NULL : &b->voices[b->owner[c]];
@@ -828,7 +864,10 @@ static void state_at(const builder_t *b, uint32_t tick, uint32_t tempo, uint32_t
         uint32_t slot = 0;
         while (b->banks[slot] != voice->programs) ++slot;
         *s++ = slot + 1u; *s++ = (uint32_t)(voice->split - voice->programs->splits); *s++ = voice->zone;
-        *s++ = voice->keyoff > tick ? voice->keyoff - tick : 0; *s++ = voice->busy > tick ? voice->busy - tick : 0;
+        /* a held voice's times to come are the same from any tick */
+        *s++ = voice->keyoff == HELD ? HELD : voice->keyoff > tick ? voice->keyoff - tick : 0;
+        *s++ = voice->busy == UINT32_MAX ? UINT32_MAX : voice->busy > tick ? voice->busy - tick : 0;
+        *s++ = voice->key_up > tick ? voice->key_up - tick : 0;
         *s++ = voice->sample_end == UINT32_MAX ? UINT32_MAX : voice->sample_end > tick ? voice->sample_end - tick : 0;
         *s++ = voice->release; *s++ = voice->source; *s++ = voice->key; *s++ = voice->velocity;
         *s++ = voice->bend_up; *s++ = voice->bend_down;
@@ -875,6 +914,10 @@ static int compile(const message_t *messages, uint32_t count, uint32_t loop_from
         from = pass_tick(clock, repeat); to = pass_tick(clock, passes);
         end = to;
     } else {
+        /* a flow ends with its sequence: the voices the pedal still holds
+         * key off there, or when their keys come up after it */
+        for (uint32_t v = 0; v < b.voice_count; ++v)
+            if (b.voices[v].keyoff == HELD) key_off(&b, v, b.voices[v].key_up > end ? b.voices[v].key_up : end);
         for (uint32_t v = 0; v < b.voice_count; ++v)
             if (b.voices[v].busy > end) end = b.voices[v].busy;
     }

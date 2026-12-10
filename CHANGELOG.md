@@ -17,7 +17,9 @@ the commit history.
   events against bank images as they are, `afx_c_compile_events_payload_lanes()`
   does so with a lane map, and `afx_c_payload_bank()` and
   `afx_c_payload_identity()` give such a bank's AFB and identity.
-  The pan is the split's own moved by CC10, through Manatee's table.
+  The pan is the split's own moved by CC10, through Manatee's table. CC64
+  holds voices as the driver's pedal does, until it comes up or, in a flow,
+  until the sequence ends; CC123 leaves held voices sounding, CC120 doesn't.
   A sequence's loop plays as Manatee plays it: so many times more as copies
   in the flow, and forever as a song (`STEM_B_N.afm`) of continue joins that
   repeats once the loop's passes do. `afx_c_compile_song_payload_lanes()`

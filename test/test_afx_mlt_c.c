@@ -1,5 +1,5 @@
 /* afx_mlt_c on an MLT built here: a program bank of two programs and a
- * sequence bank of six sequences, three of them with loops, and a second
+ * sequence bank of eight sequences, four of them with loops, and a second
  * program bank. */
 #include "afx_mlt_c.h"
 
@@ -13,7 +13,7 @@
 enum { BANK_BYTES = 0x400, SPLIT_A = 0x100, SPLIT_B = 0x130, SPLIT_NOISE = 0x160, SAMPLE_A = 0x200, SAMPLE_B = 0x300 };
 
 static uint8_t bank[BANK_BYTES], bank5[BANK_BYTES];
-enum { SEQUENCES = 6 };
+enum { SEQUENCES = 8 };
 static uint8_t sequences[0x200];
 static uint8_t mlt[0x20 + 2 * 0x20 + BANK_BYTES + sizeof(sequences)];
 
@@ -87,9 +87,9 @@ static void build(void) {
         0x82, 0x00, 0x00,                   /* step 80: back to step 16 */
         0x00, 0x3e, 0x7f, 0x08, 0x00,       /* never played */
         0x83};
-    /* as Sonic Adventure 2's: a note, then a loop with nothing in it, which
-     * keeps the port playing until the game stops it. The note's key-off
-     * comes as the loop starts, after its sample has ended */
+    /* a note, then a loop with nothing in it, which keeps the port playing
+     * until the game stops it. The note's key-off comes as the loop starts,
+     * after its sample has ended */
     static const uint8_t held[] = {
         0xb0, 0x20, 0x04, 0x00,
         0x00, 0x3c, 0x7f, 0x40, 0x40,       /* key 60, gate 64, step 64 */
@@ -104,12 +104,38 @@ static void build(void) {
         0x82, 0x00, 0x00,                   /* step 16: back */
         0x00, 0x3e, 0x7f, 0x08, 0x10,       /* then key 62 */
         0x83};
+    /* as Sonic Adventure 2's: the pedal down, a note, then a loop with
+     * nothing in it. The note sounds on until the game stops it */
+    static const uint8_t pedal[] = {
+        0xb0, 0x20, 0x04, 0x00,
+        0xc0, 0x01, 0x00,                   /* program 1 */
+        0xb0, 0x40, 0x7f, 0x00,             /* the pedal down */
+        0x00, 0x30, 0x7f, 0x40, 0x40,       /* key 48, gate 64, step 64 */
+        0x82, 0x00, 0x10,                   /* step 64: the loop, step 16 */
+        0x82, 0x00, 0x00,                   /* step 80: back */
+        0x83};
+    /* the pedal, up and down, and the controls that meet it */
+    static const uint8_t pedalled[] = {
+        0xb0, 0x20, 0x04, 0x00,
+        0xc0, 0x01, 0x00,                   /* program 1 */
+        0xb0, 0x40, 0x7f, 0x00,             /* step 0: the pedal down */
+        0x00, 0x30, 0x7f, 0x08, 0x10,       /* key 48, gate 8, step 16: held */
+        0xb0, 0x40, 0x3f, 0x00,             /* step 16: up, as a value without 0x40 is */
+        0x00, 0x32, 0x7f, 0x20, 0x08,       /* key 50, gate 32, step 8 */
+        0xb0, 0x40, 0x40, 0x08,             /* step 24: down, holding key 50 */
+        0xb0, 0x7b, 0x00, 0x08,             /* step 32: all notes off, which the pedal holds */
+        0xb0, 0x78, 0x00, 0x00,             /* step 40: all sound off, which it doesn't */
+        0x00, 0x34, 0x7f, 0x04, 0x08,       /* key 52, gate 4, step 8: held */
+        0xb0, 0x79, 0x00, 0x00,             /* step 48: reset, the pedal up for the notes to come */
+        0x00, 0x35, 0x7f, 0x08, 0x10,       /* key 53, gate 8, step 16 */
+        0xb0, 0x07, 0x7f, 0x00,             /* step 64: the sequence's last event */
+        0x83};
     memcpy(sequences, "SMSB", 4); afx_write32(sequences + 4, 2); afx_write32(sequences + 8, sizeof(sequences));
     afx_write32(sequences + 0x0c, SEQUENCES);
-    uint32_t at[SEQUENCES] = {0x30, 0xa0, 0xc0, 0xe0, 0x120, 0x140};
-    const uint8_t *events[SEQUENCES] = {first, quiet, broken, looping, held, twice};
+    uint32_t at[SEQUENCES] = {0x30, 0xa0, 0xc0, 0xe0, 0x120, 0x140, 0x170, 0x1a0};
+    const uint8_t *events[SEQUENCES] = {first, quiet, broken, looping, held, twice, pedal, pedalled};
     uint32_t sizes[SEQUENCES] = {sizeof(first), sizeof(quiet), sizeof(broken), sizeof(looping), sizeof(held),
-                                 sizeof(twice)};
+                                 sizeof(twice), sizeof(pedal), sizeof(pedalled)};
     for (uint32_t i = 0; i < SEQUENCES; ++i) {
         assert(at[i] + 12 + sizes[i] <= (i + 1 < SEQUENCES ? at[i + 1] : sizeof(sequences)));
         afx_write32(sequences + 0x10 + 4 * i, at[i]);
@@ -195,6 +221,17 @@ static const played_t *find(const played_t *played, uint32_t count, uint8_t opco
     for (uint32_t i = 0; i < count; ++i)
         if (played[i].event.opcode == opcode && played[i].tick == tick && !which--) return &played[i];
     return NULL;
+}
+
+/* the tick of note's key-off, or UINT32_MAX where its channel has none
+ * before its next note */
+static uint32_t keyoff_tick(const played_t *played, uint32_t count, const played_t *note) {
+    for (const played_t *p = note + 1; p < played + count; ++p) {
+        if (p->event.channel != note->event.channel) continue;
+        if (p->event.opcode == AFX_OP_KEYOFF) return p->tick;
+        if (p->event.opcode == AFX_OP_NOTE) break;
+    }
+    return UINT32_MAX;
 }
 
 int main(void) {
@@ -353,6 +390,32 @@ int main(void) {
     /* key 62 after the copies */
     assert(find(played, count, AFX_OP_NOTE, 50, 0)->values[AFX_FIELD_PITCH] !=
            find(played, count, AFX_OP_NOTE, 0, 0)->values[AFX_FIELD_PITCH]);
+    afx_c_output_free(&out);
+
+    /* the pedal down: key 48's A and B sound on through the loop with
+     * nothing in it, without a key-off, and the passes repeat from the
+     * first, at 66 ms */
+    assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 6, units, 1, &out, &report) == 0);
+    assert(out.afm && report.ignored == 0 && report.voices == 2);
+    assert(report.loop_start_ms == 66 && report.loop_ms == 17 && report.duration_ms == 83);
+    count = decode_section(out.afm, 0, played, 64, &body);
+    assert(body == 66 && count == 2 && count_of(played, count, AFX_OP_NOTE) == 2);
+    assert(decode_section(out.afm, 1, played, 64, &body) == 0 && body == 17);
+    afx_c_output_free(&out);
+
+    /* the pedal, up and down: B's voice of each key keys off as the pedal
+     * comes up at 17 ms; all notes off leaves key 50 held, all sound off
+     * at 42 ms cuts it; key 52, held from 42 ms, stays held past the reset
+     * and keys off as the sequence ends, at 66 ms; key 53 comes after the
+     * reset, which lets it key off at its gate's end */
+    assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 7, units, 1, &out, &report) == 0);
+    assert(out.afx && report.ignored == 0 && report.notes == 4 && report.voices == 8 && report.steals == 0);
+    count = decode(out.afx, out.afx_bytes, played, 64, &header);
+    static const uint32_t starts[4] = {0, 17, 42, 50}, keyoffs[4] = {17, 42, 66, 58};
+    for (uint32_t n = 0; n < 4; ++n) {
+        const played_t *voice_b = find(played, count, AFX_OP_NOTE, starts[n], 1);
+        assert(voice_b && voice_b->event.setup == 1 && keyoff_tick(played, count, voice_b) == keyoffs[n]);
+    }
     afx_c_output_free(&out);
     puts("afx_mlt_c: passed");
     return 0;
