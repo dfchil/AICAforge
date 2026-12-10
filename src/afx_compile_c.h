@@ -199,6 +199,16 @@ int afx_c_compile_events_payload(const afx_c_event_t *events, uint32_t count,
                                  const afx_c_zone_t *zones, uint32_t zone_count,
                                  const afx_c_payload_t *payloads, uint32_t payload_count,
                                  afx_c_output_t *out);
+/* As afx_c_compile_events_payload, with a lane per local channel (AICAflow
+ * lanes, which afx_instance_lanes_set moves at run time): lanes holds
+ * lane_channels entries, each below AFX_MAX_FLOW_CHANNELS, at least the
+ * channels the flow uses. */
+int afx_c_compile_events_payload_lanes(const afx_c_event_t *events, uint32_t count,
+                                       uint32_t duration_ticks, uint32_t tick_rate,
+                                       const afx_c_zone_t *zones, uint32_t zone_count,
+                                       const afx_c_payload_t *payloads, uint32_t payload_count,
+                                       const uint8_t *lanes, uint32_t lane_channels,
+                                       afx_c_output_t *out);
 /* A payload's identity as an AFB or a bank list names it. */
 void afx_c_payload_identity(const afx_c_payload_t *payload, uint32_t *low, uint32_t *high);
 /* The AFB that holds payload byte for byte, in a buffer for free(). */

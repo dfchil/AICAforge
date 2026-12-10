@@ -666,19 +666,24 @@ static int assemble_output(const afx_c_zone_t *zones, uint32_t zone_count,
                            const afx_c_zone_t *bank_zones, uint32_t bank_zone_count,
                            const payloads_t *payloads,
                            const uint8_t *stream, uint32_t stream_bytes,
+                           const uint8_t *lanes, uint32_t lane_channels,
                            uint32_t channels, uint32_t tick_rate, int controlled,
                            afx_c_output_t *out) {
     uint32_t *offsets = NULL;
     if (!zones || !zone_count || zone_count > UINT16_MAX ||
         !bank_zones || !bank_zone_count || bank_zone_count > UINT16_MAX || !stream || !stream_bytes ||
-        !channels || channels > AFX_MAX_FLOW_CHANNELS || !tick_rate || !out) return -1;
+        !channels || channels > AFX_MAX_FLOW_CHANNELS || !tick_rate || !out ||
+        (lanes && lane_channels < channels)) return -1;
     if (assemble_bank(bank_zones, bank_zone_count, payloads, out, &offsets)) goto failed;
     /* With more than one bank, the bank list follows the relocations, and the
-     * bank table the loader fills follows the stream (AFX_FLAG_BANKS). */
+     * bank table the loader fills follows the stream (AFX_FLAG_BANKS). With
+     * lanes, the lane map lies between the setups and the stream
+     * (AFX_FLAG_LANES). */
     uint32_t slots = payloads ? payloads->count : 1u, list = AFX_HEADER + zone_count * RELOCATION_BYTES;
     uint32_t image_at = align32(slots > 1u ? list + 4u + 8u * (slots - 1u) : list);
-    if (stream_bytes > UINT32_MAX - zone_count * AFX_SETUP_BYTES - 3u - AFX_BANK_TABLE_BYTES) goto failed;
-    uint32_t stream_end = zone_count * AFX_SETUP_BYTES + stream_bytes;
+    uint32_t stream_at = zone_count * AFX_SETUP_BYTES + (lanes ? (channels + 3u) & ~3u : 0u);
+    if (stream_bytes > UINT32_MAX - stream_at - 3u - AFX_BANK_TABLE_BYTES) goto failed;
+    uint32_t stream_end = stream_at + stream_bytes;
     uint32_t image_bytes = slots > 1u ? AFX_BANK_TABLE_OFFSET(stream_end) + AFX_BANK_TABLE_BYTES : stream_end;
     if (image_bytes > UINT32_MAX - image_at) goto failed;
     out->afx_bytes = image_at + image_bytes; out->afx = calloc(1, out->afx_bytes);
@@ -686,7 +691,8 @@ static int assemble_output(const afx_c_zone_t *zones, uint32_t zone_count,
     uint8_t *afx = out->afx, *setup = afx + image_at;
     if (write_setups(zones, zone_count, bank_zones, bank_zone_count, offsets, setup, 0, afx + AFX_HEADER))
         goto failed;
-    memcpy(setup + zone_count * AFX_SETUP_BYTES, stream, stream_bytes);
+    if (lanes) memcpy(setup + zone_count * AFX_SETUP_BYTES, lanes, channels);
+    memcpy(setup + stream_at, stream, stream_bytes);
     if (slots > 1u) {
         afx_write32(afx + list, slots - 1u);
         for (uint32_t slot = 1; slot < slots; ++slot) {
@@ -697,9 +703,10 @@ static int assemble_output(const afx_c_zone_t *zones, uint32_t zone_count,
     }
     uint32_t control_id = afx_control_id(setup, image_bytes);
     afx_write32(afx, AFX_FILE_MAGIC); afx_write32(afx + 4, AFX_FILE_VERSION); afx_write32(afx + 8, out->afx_bytes);
-    afx_write32(afx + 12, (controlled ? AFX_FLAG_CONTROLLED : AFX_FLAG_MUSIC) | (slots > 1u ? AFX_FLAG_BANKS : 0u));
+    afx_write32(afx + 12, (controlled ? AFX_FLAG_CONTROLLED : AFX_FLAG_MUSIC) | (slots > 1u ? AFX_FLAG_BANKS : 0u) |
+                          (lanes ? AFX_FLAG_LANES : 0u));
     afx_write32(afx + 16, image_at); afx_write32(afx + 20, image_bytes);
-    afx_write32(afx + 24, zone_count * AFX_SETUP_BYTES); afx_write32(afx + 28, stream_bytes); afx_write32(afx + 32, control_id);
+    afx_write32(afx + 24, stream_at); afx_write32(afx + 28, stream_bytes); afx_write32(afx + 32, control_id);
     afx_write32(afx + 36, zone_count); afx_write32(afx + 40, afx_read32(out->afb + 8)); afx_write32(afx + 44, afx_read32(out->afb + 12));
     afx_write32(afx + 48, AFX_HEADER); afx_write32(afx + 52, zone_count);
     if (slots > 1u) afx_write32(afx + 60, list);
@@ -716,7 +723,8 @@ static int compile_events(const afx_c_event_t *input, uint32_t count,
                           uint32_t duration_ticks, uint32_t tick_rate,
                           const afx_c_zone_t *zones, uint32_t zone_count,
                           const afx_c_zone_t *bank_zones, uint32_t bank_zone_count,
-                          const payloads_t *payloads, afx_c_output_t *out);
+                          const payloads_t *payloads, const uint8_t *lanes, uint32_t lane_channels,
+                          afx_c_output_t *out);
 static int compile_song(const afx_c_section_t *sections, uint32_t section_count,
                         const uint16_t *order, uint32_t order_count, uint32_t loop_index,
                         const uint8_t *lanes, uint32_t lane_channels, uint32_t tick_rate,
@@ -812,7 +820,7 @@ int afx_c_compile_zones_song(const afx_c_note_t *input, uint32_t count,
         goto failed;
     if (loop_tick == AFX_C_NO_LOOP) {
         if (compile_events(optimized, 2u * count, final_end, tick_rate, templates, template_count,
-                           zones, zone_count, NULL, out)) goto failed;
+                           zones, zone_count, NULL, NULL, 0, out)) goto failed;
     } else {
         /* The intro before the loop tick, the body from it, both continuing:
          * the body's events in ticks from the loop tick. */
@@ -898,7 +906,8 @@ static int compile_events(const afx_c_event_t *input, uint32_t count,
                           uint32_t duration_ticks, uint32_t tick_rate,
                           const afx_c_zone_t *zones, uint32_t zone_count,
                           const afx_c_zone_t *bank_zones, uint32_t bank_zone_count,
-                          const payloads_t *payloads, afx_c_output_t *out) {
+                          const payloads_t *payloads, const uint8_t *lanes, uint32_t lane_channels,
+                          afx_c_output_t *out) {
     afx_c_event_t *events = NULL;
     uint8_t *stream = NULL;
     uint32_t cursor = 0, previous = 0, channels = 0, commands = 0, writes = 0;
@@ -955,7 +964,7 @@ static int compile_events(const afx_c_event_t *input, uint32_t count,
         stream[cursor++] = AFX_OP_END;
     }
     if (assemble_output(zones, zone_count, bank_zones, bank_zone_count, payloads,
-                        stream, cursor, channels, tick_rate, controlled, out)) goto failed;
+                        stream, cursor, lanes, lane_channels, channels, tick_rate, controlled, out)) goto failed;
     free(events); free(stream); return 0;
 failed:
     free(events); free(stream); afx_c_output_free(out); return -1;
@@ -1222,7 +1231,7 @@ int afx_c_compile_events(const afx_c_event_t *input, uint32_t count,
                          const afx_c_zone_t *zones, uint32_t zone_count,
                          afx_c_output_t *out) {
     return compile_events(input, count, duration_ticks, tick_rate, zones, zone_count,
-                          zones, zone_count, NULL, out);
+                          zones, zone_count, NULL, NULL, 0, out);
 }
 
 int afx_c_compile_events_payload(const afx_c_event_t *input, uint32_t count,
@@ -1233,7 +1242,21 @@ int afx_c_compile_events_payload(const afx_c_event_t *input, uint32_t count,
     if (!payloads || !payload_count) return -1;
     const payloads_t list = {payloads, payload_count};
     return compile_events(input, count, duration_ticks, tick_rate, zones, zone_count,
-                          zones, zone_count, &list, out);
+                          zones, zone_count, &list, NULL, 0, out);
+}
+
+int afx_c_compile_events_payload_lanes(const afx_c_event_t *input, uint32_t count,
+                                       uint32_t duration_ticks, uint32_t tick_rate,
+                                       const afx_c_zone_t *zones, uint32_t zone_count,
+                                       const afx_c_payload_t *payloads, uint32_t payload_count,
+                                       const uint8_t *lanes, uint32_t lane_channels,
+                                       afx_c_output_t *out) {
+    if (!payloads || !payload_count || !lanes) return -1;
+    for (uint32_t i = 0; i < lane_channels; ++i)
+        if (lanes[i] >= AFX_MAX_FLOW_CHANNELS) return -1;
+    const payloads_t list = {payloads, payload_count};
+    return compile_events(input, count, duration_ticks, tick_rate, zones, zone_count,
+                          zones, zone_count, &list, lanes, lane_channels, out);
 }
 
 int afx_c_compile_sample(const afx_c_note_t *notes, uint32_t count,

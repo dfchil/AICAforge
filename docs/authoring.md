@@ -431,6 +431,11 @@ falls silent soonest (a steal). It holds the channel until its release ends,
 or until a one-shot sample ends. Envelopes, LFO and filter run as the split's
 registers set them.
 
+Every flow has `AFX_FLAG_LANES`, with all its channels on lane 0. Manatee
+moves the pan and pitch of all a port plays (`sdMidiSetPan`,
+`sdMidiSetPitch`); a player does the same with AICAflow's
+`afx_instance_lanes_set()` on lane 0.
+
 ## Output and resource budgets
 
 The shared emitter generates AFC checkpoints at tick zero and every 10 authored

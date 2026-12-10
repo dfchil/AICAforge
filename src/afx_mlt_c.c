@@ -756,7 +756,11 @@ int afx_mlt_compile_sequence(const uint8_t *smsb, uint32_t bytes, uint32_t numbe
             }
     b.report.bank_count = slots;
     b.report.duration_ms = end;
-    if (afx_c_compile_events_payload(live, kept, end, TICK_RATE, b.zones, b.zone_count, payloads, slots, out))
+    /* one lane for the whole flow, which a player moves as Manatee moves a
+     * port's pan and pitch */
+    static const uint8_t lanes[AFX_MAX_FLOW_CHANNELS];
+    if (afx_c_compile_events_payload_lanes(live, kept, end, TICK_RATE, b.zones, b.zone_count, payloads, slots,
+                                           lanes, AFX_MAX_FLOW_CHANNELS, out))
         goto done;
     result = 0;
     b.report.failure = NULL;

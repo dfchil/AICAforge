@@ -192,6 +192,26 @@ int main(void) {
     assert(out.afx[trace_image + AFX_SETUP_BYTES] == AFX_OP_NOTE_PL &&
            out.afx[trace_image + AFX_SETUP_BYTES + 10] == AFX_OP_PATCH_LEVEL);
     afx_c_output_free(&out);
+    /* The same events against the sample as a bank payload, with lanes: the
+       lane map lies between the setups and the stream. Refused: a map
+       shorter than the channels, a lane past the last, no map. */
+    {
+        const afx_c_payload_t payload = {one_shot.data, one_shot.bytes};
+        const uint8_t lanes[] = {3}, past[] = {AFX_MAX_FLOW_CHANNELS};
+        afx_file_header_t h;
+        assert(!afx_c_compile_events_payload_lanes(trace_events, 3, 30, 1000, trace_zone, 1, &payload, 1,
+                                                   lanes, 1, &out));
+        assert(afx_file_validate(out.afx, out.afx_bytes, &h) == AFX_OK && (h.flags & AFX_FLAG_LANES));
+        assert(h.stream_offset == AFX_SETUP_BYTES + 4u && out.afx[h.image_offset + AFX_SETUP_BYTES] == 3 &&
+               out.afx[h.image_offset + h.stream_offset] == AFX_OP_NOTE_PL);
+        afx_c_output_free(&out);
+        assert(afx_c_compile_events_payload_lanes(trace_events, 3, 30, 1000, trace_zone, 1, &payload, 1,
+                                                  lanes, 0, &out));
+        assert(afx_c_compile_events_payload_lanes(trace_events, 3, 30, 1000, trace_zone, 1, &payload, 1,
+                                                  past, 1, &out));
+        assert(afx_c_compile_events_payload_lanes(trace_events, 3, 30, 1000, trace_zone, 1, &payload, 1,
+                                                  NULL, 1, &out));
+    }
     /* One zone can yield several setups: each envelope used often enough
        gets a template of its own, so there are more templates than zones. */
     afx_c_event_t variant_notes[24];

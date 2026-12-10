@@ -150,6 +150,11 @@ int main(void) {
     afx_file_header_t header;
     uint32_t count = decode(out.afx, out.afx_bytes, played, 64, &header);
     assert(header.setup_count == 2 && header.tick_rate_num == 1000 && header.tick_rate_den == 1);
+    /* one lane: every channel on lane 0, between the setups and the stream */
+    assert((header.flags & AFX_FLAG_LANES) && header.required_channels == report.channels);
+    assert(header.stream_offset == 2u * AFX_SETUP_BYTES + ((report.channels + 3u) & ~3u));
+    for (uint32_t c = 0; c < header.required_channels; ++c)
+        assert(out.afx[header.image_offset + 2u * AFX_SETUP_BYTES + c] == 0);
     /* each split's registers as a setup, its sample where it lies in the bank */
     const uint8_t *setups = out.afx + header.image_offset, *relocations = out.afx + header.relocations_offset;
     uint32_t offsets[2] = {SPLIT_A, SPLIT_B}, samples[2] = {SAMPLE_A, SAMPLE_B}, sample_bytes[2] = {200, 100};

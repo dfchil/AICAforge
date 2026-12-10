@@ -52,6 +52,8 @@ typedef struct {
  * with more the flow has AFX_FLAG_BANKS, its slots in the order of banks
  * (afx_c_payload_bank makes the others' AFBs). A channel no bank select has
  * reached plays bank 0. Times follow the sequence's tempo, 1000 ticks a second.
+ * The flow has AFX_FLAG_LANES with every channel on lane 0, so a player can
+ * move its pan and pitch as a whole, as Manatee does a port's.
  * Returns 0, 1 where the sequence plays no note and out stays empty, or -1
  * where it is malformed or the flow would pass AICAflow's limits; report may
  * be NULL. */
