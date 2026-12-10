@@ -289,6 +289,14 @@ int afx_c_compile_song_lanes(const afx_c_section_t *sections, uint32_t section_c
                              const uint8_t *lanes, uint32_t lane_channels,
                              uint32_t tick_rate, const afx_c_zone_t *zones, uint32_t zone_count,
                              afx_c_output_t *out);
+/* As afx_c_compile_song_lanes, against bank images as they are, as
+ * afx_c_compile_events_payload_lanes takes them: payloads[0] is the AFB, and
+ * with more than one the song has AFX_FLAG_BANKS and lists the others. */
+int afx_c_compile_song_payload_lanes(const afx_c_section_t *sections, uint32_t section_count,
+                                     const uint16_t *order, uint32_t order_count, uint32_t loop_index,
+                                     uint32_t tick_rate, const afx_c_zone_t *zones, uint32_t zone_count,
+                                     const afx_c_payload_t *payloads, uint32_t payload_count,
+                                     const uint8_t *lanes, uint32_t lane_channels, afx_c_output_t *out);
 
 /* Compile a resolved timeline against one explicit sample. All output sidecars
  * are allocated with the AFB/AFX pair and released by afx_c_output_free(). */

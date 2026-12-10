@@ -65,6 +65,10 @@ typedef struct {
     uint32_t bytes;
     message_t *messages;
     uint32_t count, capacity, step, ignored;
+    /* the first two loop marks outside references: the messages and steps
+     * from the first to the second, and how many times more the loop plays
+     * (0: forever), which the first mark gives */
+    uint32_t marks, loop_from, loop_to, loop_from_step, loop_to_step, loop_count;
 } parser_t;
 
 typedef struct {
@@ -263,11 +267,15 @@ static int parse_one(parser_t *p, uint32_t *at, int depth, int *more) {
             return 0;
         }
         case 0x82: {
-            /* a loop's mark, which a flow that ends has no use for */
+            /* a loop's mark: the first starts the loop, and at the second the
+             * driver goes back to it. Marks in references, and any after
+             * those two, are ignored */
             if (!within(*at, 1, p->bytes)) return -1;
             uint8_t first = d[(*at)++];
             if (read_step(p, at, first & 0x80, &step)) return -1;
-            ++p->ignored;
+            if (depth || p->marks == 2) ++p->ignored;
+            else if (p->marks++) { p->loop_to = p->count; p->loop_to_step = p->step; }
+            else { p->loop_from = p->count; p->loop_from_step = p->step; p->loop_count = first & MIDI_MAX; }
             p->step += step + step_extend;
             return 0;
         }
@@ -330,6 +338,66 @@ static uint32_t tick_of(const timing_t *timing, uint32_t step) {
     }
     numerator += (uint64_t)(step - from) * tempo * timing->tpqn;
     return (uint32_t)((numerator * TICK_RATE / 1000u + STEP_ONE / 2) / STEP_ONE);
+}
+
+/* Time with a loop that plays forever: before it as tick_of gives it, then
+ * pass by pass, each a whole number of ms from the tempo it starts at, so
+ * that passes that start at one tempo keep their events at the same ms in
+ * them. Without such a loop (length 0), tick_of. */
+typedef struct {
+    timing_t timing; /* the messages before the loop */
+    const message_t *body; /* the loop's, for its tempo changes */
+    uint32_t body_count, from, length; /* the loop's first step and its steps */
+    uint32_t from_tick, first_tempo, later_tempo, first_ticks, later_ticks;
+} loop_clock_t;
+
+/* the ms offset steps into a pass that starts at tempo */
+static uint32_t pass_ticks(const loop_clock_t *clock, uint32_t tempo, uint32_t offset) {
+    uint64_t numerator = 0;
+    uint32_t from = 0;
+    for (uint32_t i = 0; i < clock->body_count; ++i) {
+        const message_t *m = &clock->body[i];
+        if (m->kind != MSG_TEMPO) continue;
+        uint32_t at = m->step - clock->from;
+        if (at > offset) break;
+        numerator += (uint64_t)(at - from) * tempo * clock->timing.tpqn;
+        from = at;
+        if (m->tempo) tempo = m->tempo;
+    }
+    numerator += (uint64_t)(offset - from) * tempo * clock->timing.tpqn;
+    return (uint32_t)((numerator * TICK_RATE / 1000u + STEP_ONE / 2) / STEP_ONE);
+}
+
+static uint32_t clock_tick(const loop_clock_t *clock, uint32_t step) {
+    if (!clock->length || step < clock->from) return tick_of(&clock->timing, step);
+    uint32_t pass = (step - clock->from) / clock->length, offset = (step - clock->from) % clock->length;
+    uint64_t tick = clock->from_tick + (pass ? clock->first_ticks + (uint64_t)(pass - 1u) * clock->later_ticks : 0) +
+                    pass_ticks(clock, pass ? clock->later_tempo : clock->first_tempo, offset);
+    return tick > UINT32_MAX ? UINT32_MAX : (uint32_t)tick;
+}
+
+/* the tick pass starts at */
+static uint32_t pass_tick(const loop_clock_t *clock, uint32_t pass) {
+    return clock_tick(clock, clock->from + pass * clock->length);
+}
+
+/* the clock of parser's loop, from timing over all its messages */
+static void clock_loop(loop_clock_t *clock, const timing_t *timing, const parser_t *parser) {
+    *clock = (loop_clock_t){.timing = *timing, .body = parser->messages + parser->loop_from,
+                            .body_count = parser->loop_to - parser->loop_from, .from = parser->loop_from_step,
+                            .length = parser->loop_to_step - parser->loop_from_step};
+    clock->timing.count = parser->loop_from;
+    uint32_t tempo = timing->tempo;
+    for (uint32_t i = 0; i < parser->loop_to; ++i) {
+        const message_t *m = &parser->messages[i];
+        if (i == parser->loop_from) clock->first_tempo = tempo;
+        if (m->kind == MSG_TEMPO && m->tempo) tempo = m->tempo;
+    }
+    if (parser->loop_from == parser->loop_to) clock->first_tempo = tempo;
+    clock->later_tempo = tempo;
+    clock->from_tick = tick_of(&clock->timing, clock->from);
+    clock->first_ticks = pass_ticks(clock, clock->first_tempo, clock->length);
+    clock->later_ticks = pass_ticks(clock, clock->later_tempo, clock->length);
 }
 
 /* Program banks. */
@@ -698,67 +766,138 @@ static int control(builder_t *b, const message_t *m, uint32_t tick) {
     }
 }
 
-int afx_mlt_compile_sequence(const uint8_t *smsb, uint32_t bytes, uint32_t number,
-                             const afx_mlt_unit_t *banks, uint32_t bank_count,
-                             afx_c_output_t *out, afx_mlt_report_t *report) {
-    parser_t parser = {0};
-    builder_t b = {0};
+/* play m, its steps moved later by shift, at the clock's times; end gets the
+ * latest tick */
+static int play(builder_t *b, programs_t *cache, const afx_mlt_unit_t *banks, uint32_t bank_count,
+                const loop_clock_t *clock, const message_t *source, uint32_t shift, uint32_t *end) {
+    message_t m = *source;
+    m.step += shift;
+    uint32_t tick = clock_tick(clock, m.step);
+    if (tick > *end) *end = tick;
+    switch (m.kind) {
+    case MSG_NOTE:
+        return note_on(b, cache, banks, bank_count, &m, tick, clock_tick(clock, m.step + m.gate));
+    case MSG_CONTROL:
+        return control(b, &m, tick);
+    case MSG_PROGRAM:
+        b->channels[m.channel].program = m.first;
+        return 0;
+    case MSG_BEND:
+        b->channels[m.channel].bend = (uint16_t)(m.first << BEND_SHIFT);
+        return channel_patch(b, m.channel, tick, 1u << AFX_FIELD_PITCH);
+    default:
+        return 0;
+    }
+}
+
+/* What plays on from tick, a pass's start at tempo: the tempo, the events
+ * at tick already (in any order), each channel's controls, and each AICA
+ * channel's voice, with its times from tick. Two passes that start alike
+ * play alike. */
+enum { STATE_CHANNEL = 6, STATE_VOICE = 12,
+       STATE_WORDS = 3 + CHANNELS * STATE_CHANNEL + AFX_MAX_FLOW_CHANNELS * STATE_VOICE, PASSES_MOST = 64 };
+
+static void state_at(const builder_t *b, uint32_t tick, uint32_t tempo, uint32_t *s) {
+    *s++ = tempo;
+    uint32_t events = 0, sum = 0;
+    for (uint32_t i = 0; i < b->count; ++i) {
+        const afx_c_event_t *event = &b->events[i];
+        if (event->tick != tick || event->opcode == DEAD) continue;
+        /* FNV-1a of the event, summed */
+        uint32_t hash = 2166136261u;
+        uint32_t words[4 + AFX_FIELD_COUNT] = {event->opcode, event->channel, event->setup, event->mask};
+        for (uint32_t f = 0; f < AFX_FIELD_COUNT; ++f)
+            if (event->mask & (1u << f)) words[4 + f] = event->fields[f];
+        for (uint32_t w = 0; w < 4 + AFX_FIELD_COUNT; ++w) hash = (hash ^ words[w]) * 16777619u;
+        ++events; sum += hash;
+    }
+    *s++ = events; *s++ = sum;
+    for (int c = 0; c < CHANNELS; ++c) {
+        const channel_t *channel = &b->channels[c];
+        *s++ = channel->bank; *s++ = channel->program; *s++ = channel->volume;
+        *s++ = channel->expression; *s++ = channel->pan; *s++ = channel->bend;
+    }
+    for (int c = 0; c < AFX_MAX_FLOW_CHANNELS; ++c) {
+        const voice_t *voice = b->owner[c] == NONE ? NULL : &b->voices[b->owner[c]];
+        /* a voice silent already may have its key-off yet to come; one at
+         * tick is among the events there */
+        if (!voice || (voice->busy <= tick && voice->keyoff <= tick)) {
+            memset(s, 0, STATE_VOICE * sizeof(*s)); s += STATE_VOICE;
+            continue;
+        }
+        uint32_t slot = 0;
+        while (b->banks[slot] != voice->programs) ++slot;
+        *s++ = slot + 1u; *s++ = (uint32_t)(voice->split - voice->programs->splits); *s++ = voice->zone;
+        *s++ = voice->keyoff > tick ? voice->keyoff - tick : 0; *s++ = voice->busy > tick ? voice->busy - tick : 0;
+        *s++ = voice->sample_end == UINT32_MAX ? UINT32_MAX : voice->sample_end > tick ? voice->sample_end - tick : 0;
+        *s++ = voice->release; *s++ = voice->source; *s++ = voice->key; *s++ = voice->velocity;
+        *s++ = voice->bend_up; *s++ = voice->bend_down;
+    }
+}
+
+/* The flow of messages, or where the clock has a loop that plays forever,
+ * the song of the messages before loop_from, then the loop's, from loop_from
+ * to loop_to, pass after pass, until a pass starts as an earlier one did:
+ * the song plays up to that earlier pass, then the passes from it again and
+ * again. Returns as afx_mlt_compile_sequence does, or 2 where none of the
+ * first PASSES_MOST passes ends so. report comes with the parser's ignored
+ * events. */
+static int compile(const message_t *messages, uint32_t count, uint32_t loop_from, uint32_t loop_to,
+                   const loop_clock_t *clock, const afx_mlt_unit_t *banks, uint32_t bank_count,
+                   afx_c_output_t *out, afx_mlt_report_t *report) {
+    builder_t b = {.report = *report};
     programs_t *cache = calloc(bank_count + 1u, sizeof(*cache));
     afx_c_event_t *live = NULL;
+    uint32_t *states = NULL;
     int result = -1;
-    if (out) *out = (afx_c_output_t){0};
-    int count = afx_mlt_sequence_count(smsb, bytes);
-    b.report.failure = "no such sequence";
-    if (!cache || !out || count < 0 || number >= (uint32_t)count) goto done;
-    uint32_t at = afx_read32(smsb + SMSB_HEADER + 4u * number);
-    if (!within(at, SMSD_HEADER, bytes) || memcmp(smsb + at, "SMSD", 4)) goto done;
-    b.report.failure = "malformed events";
-    timing_t timing = {.tpqn = afx_read32(smsb + at + SMSD_TPQN), .tempo = afx_read32(smsb + at + SMSD_TEMPO)};
-    if (!timing.tpqn || !timing.tempo || timing.tempo > UINT16_MAX || parse(&parser, smsb + at, bytes - at)) goto done;
-    timing.messages = parser.messages; timing.count = parser.count;
     b.report.failure = "a bank, a split or memory failed";
-    b.report.ignored = parser.ignored;
+    if (!cache) goto done;
     for (int c = 0; c < AFX_MAX_FLOW_CHANNELS; ++c) b.owner[c] = NONE;
     for (int c = 0; c < CHANNELS; ++c)
         b.channels[c] = (channel_t){.volume = 100, .expression = MIDI_MAX, .pan = PAN_MIDDLE, .bend = BEND_MIDDLE};
-    uint32_t end = 0;
-    for (uint32_t i = 0; i < parser.count; ++i) {
-        const message_t *m = &parser.messages[i];
-        uint32_t tick = tick_of(&timing, m->step);
-        if (tick > end) end = tick;
-        switch (m->kind) {
-        case MSG_NOTE:
-            if (note_on(&b, cache, banks, bank_count, m, tick, tick_of(&timing, m->step + m->gate))) goto done;
-            break;
-        case MSG_CONTROL:
-            if (control(&b, m, tick)) goto done;
-            break;
-        case MSG_PROGRAM:
-            b.channels[m->channel].program = m->first;
-            break;
-        case MSG_BEND:
-            b.channels[m->channel].bend = (uint16_t)(m->first << BEND_SHIFT);
-            if (channel_patch(&b, m->channel, tick, 1u << AFX_FIELD_PITCH)) goto done;
-            break;
-        default:
-            break;
+    uint32_t end = 0, repeat = UINT32_MAX, passes = 0, from = 0, to = 0;
+    for (uint32_t i = 0; i < (clock->length ? loop_from : count); ++i)
+        if (play(&b, cache, banks, bank_count, clock, &messages[i], 0, &end)) goto done;
+    if (clock->length) {
+        /* pass after pass, until one starts as an earlier one did */
+        states = malloc((PASSES_MOST + 1u) * STATE_WORDS * sizeof(*states));
+        if (!states) goto done;
+        state_at(&b, pass_tick(clock, 0), clock->first_tempo, states);
+        while (repeat == UINT32_MAX && passes < PASSES_MOST) {
+            for (uint32_t i = loop_from; i < loop_to; ++i)
+                if (play(&b, cache, banks, bank_count, clock, &messages[i], passes * clock->length, &end)) goto done;
+            uint32_t *now = states + ++passes * STATE_WORDS;
+            state_at(&b, pass_tick(clock, passes), clock->later_tempo, now);
+            for (uint32_t earlier = 0; earlier < passes && repeat == UINT32_MAX; ++earlier)
+                if (!memcmp(states + earlier * STATE_WORDS, now, STATE_WORDS * sizeof(*states))) repeat = earlier;
         }
+        if (repeat == UINT32_MAX) { result = 2; goto done; }
+        from = pass_tick(clock, repeat); to = pass_tick(clock, passes);
+        end = to;
+    } else {
+        for (uint32_t v = 0; v < b.voice_count; ++v)
+            if (b.voices[v].busy > end) end = b.voices[v].busy;
     }
-    for (uint32_t v = 0; v < b.voice_count; ++v)
-        if (b.voices[v].busy > end) end = b.voices[v].busy;
     if (!b.zone_count) { b.report.failure = "no note plays"; result = 1; goto done; }
     b.report.failure = "past AICAflow's limits";
-    /* the events the flow keeps */
-    uint32_t kept = 0;
-    live = malloc(b.count * sizeof(*live));
+    /* the events kept: a flow's all, or a song's before the pass that
+     * repeats, then that pass's */
+    uint32_t kept = 0, before_loop = 0;
+    live = malloc((b.count ? b.count : 1u) * sizeof(*live));
     if (!live) goto done;
     for (uint32_t i = 0; i < b.count; ++i) {
-        if (b.events[i].opcode == DEAD) continue;
+        if (b.events[i].opcode == DEAD || (clock->length && b.events[i].tick >= from)) continue;
         /* a one-shot's key-off may come after its sample has ended */
-        if (b.events[i].tick > end) end = b.events[i].tick;
+        if (!clock->length && b.events[i].tick > end) end = b.events[i].tick;
         live[kept++] = b.events[i];
     }
-    /* the flow's slots: its banks in the order of banks */
+    before_loop = kept;
+    for (uint32_t i = 0; clock->length && i < b.count; ++i) {
+        if (b.events[i].opcode == DEAD || b.events[i].tick < from || b.events[i].tick >= to) continue;
+        live[kept] = b.events[i];
+        live[kept++].tick -= from;
+    }
+    /* the slots: its banks in the order of banks */
     afx_c_payload_t payloads[AFX_MAX_FLOW_BANKS];
     uint32_t slots = 0;
     for (uint32_t i = 0; i < bank_count; ++i)
@@ -769,18 +908,96 @@ int afx_mlt_compile_sequence(const uint8_t *smsb, uint32_t bytes, uint32_t numbe
             }
     b.report.bank_count = slots;
     b.report.duration_ms = end;
-    /* one lane for the whole flow, which a player moves as Manatee moves a
-     * port's pan and pitch */
+    /* one lane for all of it, which a player moves as Manatee moves a port's
+     * pan and pitch */
     static const uint8_t lanes[AFX_MAX_FLOW_CHANNELS];
-    if (afx_c_compile_events_payload_lanes(live, kept, end, TICK_RATE, b.zones, b.zone_count, payloads, slots,
-                                           lanes, AFX_MAX_FLOW_CHANNELS, out))
-        goto done;
+    if (!clock->length) {
+        if (afx_c_compile_events_payload_lanes(live, kept, end, TICK_RATE, b.zones, b.zone_count, payloads, slots,
+                                               lanes, AFX_MAX_FLOW_CHANNELS, out))
+            goto done;
+    } else {
+        /* continue joins: the voices play on from section to section */
+        afx_c_section_t sections[2] = {
+            {.events = live, .count = before_loop, .body_ticks = from, .end_ticks = from, .join = AFX_JOIN_CONTINUE},
+            {.events = live + before_loop, .count = kept - before_loop, .body_ticks = to - from, .end_ticks = to - from,
+             .join = AFX_JOIN_CONTINUE}};
+        static const uint16_t order[2] = {0, 1};
+        uint32_t first = from ? 0u : 1u;
+        if (to <= from || afx_c_compile_song_payload_lanes(sections + first, 2u - first, order, 2u - first, 1u - first,
+                                                           TICK_RATE, b.zones, b.zone_count, payloads, slots, lanes,
+                                                           AFX_MAX_FLOW_CHANNELS, out))
+            goto done;
+        b.report.loop_start_ms = from; b.report.loop_ms = to - from;
+    }
     result = 0;
     b.report.failure = NULL;
 done:
-    if (report) *report = b.report;
+    *report = b.report;
     for (uint32_t i = 0; cache && i < bank_count; ++i) programs_free(&cache[i]);
-    free(cache); free(live); free(parser.messages); free(b.events); free(b.voices); free(b.zones);
-    free(b.zone_sources);
+    free(cache); free(live); free(states); free(b.events); free(b.voices); free(b.zones); free(b.zone_sources);
+    return result;
+}
+
+int afx_mlt_compile_sequence(const uint8_t *smsb, uint32_t bytes, uint32_t number,
+                             const afx_mlt_unit_t *banks, uint32_t bank_count,
+                             afx_c_output_t *out, afx_mlt_report_t *report) {
+    parser_t parser = {0};
+    message_t *unrolled = NULL;
+    afx_mlt_report_t r = {.failure = "no such sequence"};
+    int result = -1;
+    if (out) *out = (afx_c_output_t){0};
+    int count = afx_mlt_sequence_count(smsb, bytes);
+    if (!out || count < 0 || number >= (uint32_t)count) goto done;
+    uint32_t at = afx_read32(smsb + SMSB_HEADER + 4u * number);
+    if (!within(at, SMSD_HEADER, bytes) || memcmp(smsb + at, "SMSD", 4)) goto done;
+    r.failure = "malformed events";
+    timing_t timing = {.tpqn = afx_read32(smsb + at + SMSD_TPQN), .tempo = afx_read32(smsb + at + SMSD_TEMPO)};
+    if (!timing.tpqn || !timing.tempo || timing.tempo > UINT16_MAX || parse(&parser, smsb + at, bytes - at)) goto done;
+    timing.messages = parser.messages; timing.count = parser.count;
+    r.ignored = parser.ignored;
+    loop_clock_t plain = {.timing = timing};
+    uint32_t length = parser.loop_to_step - parser.loop_from_step;
+    if (parser.marks < 2 || !length || length > (UINT32_MAX - parser.loop_to_step) / PASSES_MOST) {
+        /* no loop: marks that make none are ignored */
+        r.ignored += parser.marks;
+        result = compile(parser.messages, parser.count, 0, 0, &plain, banks, bank_count, out, &r);
+    } else if (parser.loop_count) {
+        /* a loop that plays so many times more, as many copies of it */
+        uint32_t body = parser.loop_to - parser.loop_from, total = parser.count;
+        r.failure = "a bank, a split or memory failed";
+        if (body > (MESSAGES_MOST - total) / parser.loop_count) goto done;
+        total += body * parser.loop_count;
+        unrolled = malloc((total ? total : 1u) * sizeof(*unrolled));
+        if (!unrolled) goto done;
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < parser.loop_to; ++i) unrolled[n++] = parser.messages[i];
+        for (uint32_t again = 1; again <= parser.loop_count; ++again)
+            for (uint32_t i = parser.loop_from; i < parser.loop_to; ++i) {
+                unrolled[n] = parser.messages[i];
+                unrolled[n++].step += again * length;
+            }
+        for (uint32_t i = parser.loop_to; i < parser.count; ++i) {
+            unrolled[n] = parser.messages[i];
+            unrolled[n++].step += parser.loop_count * length;
+        }
+        plain.timing.messages = unrolled; plain.timing.count = total;
+        result = compile(unrolled, total, 0, 0, &plain, banks, bank_count, out, &r);
+    } else {
+        /* a loop that plays forever: a song, or where its passes don't
+         * settle, a flow that plays it once */
+        loop_clock_t clock;
+        clock_loop(&clock, &timing, &parser);
+        result = clock.first_ticks && clock.later_ticks
+                     ? compile(parser.messages, parser.count, parser.loop_from, parser.loop_to, &clock, banks,
+                               bank_count, out, &r)
+                     : 2;
+        if (result == 2) {
+            r = (afx_mlt_report_t){.ignored = parser.ignored + parser.marks};
+            result = compile(parser.messages, parser.count, 0, 0, &plain, banks, bank_count, out, &r);
+        }
+    }
+done:
+    if (report) *report = r;
+    free(parser.messages); free(unrolled);
     return result;
 }

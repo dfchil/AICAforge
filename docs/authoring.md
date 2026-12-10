@@ -405,11 +405,12 @@ AFX bound to the program banks as they are. Each AFB it writes is a bank byte
 for byte, so a game that loads the bank itself binds the flow to its own copy
 through the AFB identity.
 
-Sequence N of sequence bank B in `STEM.MLT` becomes `out/STEM_B_N.afx`, and
-each program bank a flow plays becomes `out/HOLDER_smpbB.afb`, where HOLDER is
-the MLT that holds the bank. Each sequence gets a report line: notes, voices,
-unplayed notes, noise voices, AICA channels, steals, ignored events, length
-and banks. `--list` also lists the units and writes nothing.
+Sequence N of sequence bank B in `STEM.MLT` becomes `out/STEM_B_N.afx`, or
+`out/STEM_B_N.afm` where it loops forever (see below), and each program bank a
+flow plays becomes `out/HOLDER_smpbB.afb`, where HOLDER is the MLT that holds
+the bank. Each sequence gets a report line: notes, voices, unplayed notes,
+noise voices, AICA channels, steals, ignored events, length, the loop of a
+song, and banks. `--list` also lists the units and writes nothing.
 
 A channel selects its program bank with CC0 or CC32; a channel with no select
 plays bank 0. The bank comes from the sequence's own MLT, else from the next
@@ -435,6 +436,20 @@ Every flow has `AFX_FLAG_LANES`, with all its channels on lane 0. Manatee
 moves the pan and pitch of all a port plays (`sdMidiSetPan`,
 `sdMidiSetPitch`); a player does the same with AICAflow's
 `afx_instance_lanes_set()` on lane 0.
+
+A sequence's first two loop marks make a loop. The first gives the number of
+times the loop plays again, 0 for forever, and at the second the driver goes
+back to the first; notes still sounding play on. A loop that plays so many
+times more becomes that many copies in the flow. A loop that plays forever
+makes the sequence a song (AFM, firmware ABI 14) of continue joins, with the
+same lane and banks: `afx_mlt` plays the loop pass after pass until a pass
+starts as an earlier one did, with the same voices on the same channels at
+the same times to come, and the song plays up to that earlier pass, then the
+passes from it to the repeat again and again. A loop whose passes don't repeat
+so within 64 plays once in a flow. Such a song never ends by itself: a player
+stops it, as a game stops the port (`sdMidiStop`). Sonic Adventure 2 holds a
+port this way: a sound, then a loop with nothing in it, so that the port
+plays until the game stops it.
 
 ## Output and resource budgets
 
@@ -495,9 +510,11 @@ See [Testing](testing.md) for output validation and troubleshooting.
 - N64 CSeq and OoT AudioSeq use different parsers. AudioSeq has only an
   experimental reader. Other N64 SFX chain conventions need source-specific
   lowering; B1 alone does not guarantee DKR-compatible SFX.
-- Manatee MLT: noise splits are counted, not played. Sequence loops, sysex,
-  pressure and controllers other than those above are counted as ignored, so
-  a flow plays its sequence once. Effect banks (SFPB/SFOB) are not read.
+- Manatee MLT: noise splits are counted, not played: an AICAflow setup takes
+  no noise. Sysex, pressure, controllers other than those above and loop marks
+  in references or after the first two are counted as ignored. Effect banks
+  (SFPB/SFOB), the DSP's program and returns, are not read: a game installs
+  them itself, and a flow carries each voice's send.
 
 The public validator and shared emitter enforce the output contract described
 in the [format reference](../dependencies/AICAflow/driver/format/docs/assets.md).

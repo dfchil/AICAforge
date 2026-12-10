@@ -3,10 +3,11 @@
  *   afx_mlt [--list] OUTPUT_DIR INPUT.MLT [MORE.MLT ...]
  *
  * Each sequence of each input's sequence banks becomes OUTPUT_DIR/STEM_B_N.afx,
- * STEM the input's name without its extension, B the sequence bank and N the
- * sequence, bound to the program banks its channels select: for each number,
- * the input's own bank, else the next input's that has one, from the input on
- * and round. A flow binds up to four, in that order. Each goes to OUTPUT_DIR/STEM_smpbB.afb, byte
+ * or STEM_B_N.afm, a song, where it loops forever, STEM the input's name
+ * without its extension, B the sequence bank and N the sequence, bound to the
+ * program banks its channels select: for each number, the input's own bank,
+ * else the next input's that has one, from the input on and round. A flow
+ * binds up to four, in that order. Each goes to OUTPUT_DIR/STEM_smpbB.afb, byte
  * for byte, STEM being the name of the input that holds it. --list writes
  * nothing and only reports. */
 #include "afx_mlt_c.h"
@@ -110,7 +111,6 @@ int main(int argc, char **argv) {
                 int result = afx_mlt_compile_sequence(unit->data, unit->bytes, (uint32_t)n, banks, bank_count,
                                                       &out, &report);
                 char name[NAME_MOST];
-                snprintf(name, sizeof(name), "%s/%s_%d_%d.afx", output, in->stem, unit->bank, n);
                 if (result < 0) {
                     fprintf(stderr, "afx_mlt: %s: sequence %d of bank %d can't be a flow: %s\n", in->stem, n,
                             unit->bank, report.failure ? report.failure : "unknown");
@@ -122,12 +122,18 @@ int main(int argc, char **argv) {
                        report.voices, report.unplayed, report.noise, report.channels, report.steals,
                        report.ignored, report.duration_ms / 1000.0);
                 if (result > 0) { printf(", no flow\n"); continue; }
+                if (report.loop_ms)
+                    printf(", then from %.3f s a loop of %.3f s", report.loop_start_ms / 1000.0,
+                           report.loop_ms / 1000.0);
                 printf(", program bank%s", report.bank_count > 1 ? "s" : "");
                 for (uint32_t slot = 0; slot < report.bank_count; ++slot)
                     printf("%s %s %d", slot ? "," : "", inputs[owners[report.bank_indexes[slot]]].stem,
                            report.banks[slot]);
                 printf("\n");
-                if (!list && write_file(name, out.afx, out.afx_bytes)) {
+                /* a song where the sequence loops forever, else a flow */
+                snprintf(name, sizeof(name), "%s/%s_%d_%d.%s", output, in->stem, unit->bank, n,
+                         out.afm ? "afm" : "afx");
+                if (!list && write_file(name, out.afm ? out.afm : out.afx, out.afm ? out.afm_bytes : out.afx_bytes)) {
                     fprintf(stderr, "afx_mlt: can't write %s\n", name);
                     status = 1;
                 }

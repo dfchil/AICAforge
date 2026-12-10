@@ -18,6 +18,11 @@ the commit history.
   does so with a lane map, and `afx_c_payload_bank()` and
   `afx_c_payload_identity()` give such a bank's AFB and identity.
   The pan is the split's own moved by CC10, through Manatee's table.
+  A sequence's loop plays as Manatee plays it: so many times more as copies
+  in the flow, and forever as a song (`STEM_B_N.afm`) of continue joins that
+  repeats once the loop's passes do. `afx_c_compile_song_payload_lanes()`
+  compiles a song against bank images as they are, with `AFX_FLAG_BANKS`
+  where there is more than one.
 - AFBM `coding <song> <pcm8|adpcm> <rom-start>...`: afx_vgm codes each named
   sample of a MultiPCM recording, by its start in the sample ROM, as PCM8 or
   ADPCM; the rest follow `--adpcm`. Without coding lines the output is

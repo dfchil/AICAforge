@@ -35,14 +35,16 @@ typedef struct {
     uint32_t bank_count;
     int banks[AFX_MAX_FLOW_BANKS];
     int bank_indexes[AFX_MAX_FLOW_BANKS];
-    uint32_t notes; /* notes the sequence plays */
+    uint32_t notes; /* notes the flow plays, or the song before it repeats */
     uint32_t voices; /* voices they start: a note starts one for each layer */
     uint32_t unplayed; /* notes of no bank, program or split, or of a fifth bank */
     uint32_t noise; /* voices of noise splits, which a flow can't play */
     uint32_t channels; /* AICA channels the flow uses */
     uint32_t steals; /* voices that took a channel still sounding */
-    uint32_t ignored; /* events the flow has no use for: loops, sysex, pressure */
-    uint32_t duration_ms; /* until the last voice's release ends */
+    uint32_t ignored; /* events it has no use for: sysex, pressure, loop marks that make no loop */
+    uint32_t duration_ms; /* until the last voice's release ends, or a song's first repeat */
+    /* a song's repeat: from loop_start_ms, loop_ms long; 0 for a flow */
+    uint32_t loop_start_ms, loop_ms;
     const char *failure; /* why there is no flow, where there is none */
 } afx_mlt_report_t;
 
@@ -54,6 +56,14 @@ typedef struct {
  * reached plays bank 0. Times follow the sequence's tempo, 1000 ticks a second.
  * The flow has AFX_FLAG_LANES with every channel on lane 0, so a player can
  * move its pan and pitch as a whole, as Manatee does a port's.
+ * A loop the sequence's first two marks make plays as Manatee plays it: one
+ * that plays so many times more, as copies in the flow; one that plays
+ * forever, as a song (out's afm in place of its afx, AICAflow's AFM, firmware
+ * ABI 14) of continue joins, which plays the sequence until a pass of the loop
+ * that starts as a later one does, then the passes from it to that one again
+ * and again. Its voices play on across each join as the driver's do across
+ * the loop's end. Where none of the first 64 passes repeats so, the loop
+ * plays once in a flow.
  * Returns 0, 1 where the sequence plays no note and out stays empty, or -1
  * where it is malformed or the flow would pass AICAflow's limits; report may
  * be NULL. */

@@ -1,5 +1,6 @@
 /* afx_mlt_c on an MLT built here: a program bank of two programs and a
- * sequence bank of three sequences, and a second program bank. */
+ * sequence bank of six sequences, three of them with loops, and a second
+ * program bank. */
 #include "afx_mlt_c.h"
 
 #include <aicaflow/codec.h>
@@ -12,7 +13,8 @@
 enum { BANK_BYTES = 0x400, SPLIT_A = 0x100, SPLIT_B = 0x130, SPLIT_NOISE = 0x160, SAMPLE_A = 0x200, SAMPLE_B = 0x300 };
 
 static uint8_t bank[BANK_BYTES], bank5[BANK_BYTES];
-static uint8_t sequences[0x100];
+enum { SEQUENCES = 6 };
+static uint8_t sequences[0x200];
 static uint8_t mlt[0x20 + 2 * 0x20 + BANK_BYTES + sizeof(sequences)];
 
 static void split(uint32_t at, uint16_t control, uint16_t sample, uint16_t loop_start, uint16_t loop_end,
@@ -69,20 +71,53 @@ static void build(void) {
         0x84, 0x01, 0xf4, 0x00,             /* the same tempo again */
         0x83};
     static const uint8_t referenced[] = {0x00, 0x3e, 0x64, 0x02, 0x04};
-    static const uint8_t quiet[] = {0xb0, 0x07, 0x64, 0x00, 0x83};
+    /* a lone loop mark, which makes no loop */
+    static const uint8_t quiet[] = {0xb0, 0x07, 0x64, 0x00, 0x82, 0x00, 0x00, 0x83};
     static const uint8_t broken[] = {0x90, 0x3c, 0x7f, 0x83};
+    /* a loop that plays forever, after a note of bank 5: in it, program 1's
+     * key 48 sounds B's looping sample on past each pass's end, until the
+     * next pass's keys it off */
+    static const uint8_t looping[] = {
+        0xb2, 0x20, 0x05, 0x00,             /* channel 2: bank 5 */
+        0x02, 0x3c, 0x7f, 0x08, 0x10,       /* step 0: key 60, gate 8, step 16 */
+        0xb0, 0x20, 0x04, 0x00,             /* channel 0: bank 4, program 1 */
+        0xc0, 0x01, 0x00,
+        0x82, 0x00, 0x00,                   /* step 16: the loop, forever */
+        0x00, 0x30, 0x7f, 0x64, 0x40,       /* key 48, gate 100, step 64 */
+        0x82, 0x00, 0x00,                   /* step 80: back to step 16 */
+        0x00, 0x3e, 0x7f, 0x08, 0x00,       /* never played */
+        0x83};
+    /* as Sonic Adventure 2's: a note, then a loop with nothing in it, which
+     * keeps the port playing until the game stops it. The note's key-off
+     * comes as the loop starts, after its sample has ended */
+    static const uint8_t held[] = {
+        0xb0, 0x20, 0x04, 0x00,
+        0x00, 0x3c, 0x7f, 0x40, 0x40,       /* key 60, gate 64, step 64 */
+        0x82, 0x00, 0x10,                   /* step 64: the loop, step 16 */
+        0x82, 0x00, 0x00,                   /* step 80: back */
+        0x83};
+    /* a loop that plays twice more, then goes on */
+    static const uint8_t twice[] = {
+        0xb0, 0x20, 0x04, 0x00,
+        0x82, 0x02, 0x00,                   /* step 0: the loop, twice more */
+        0x00, 0x3c, 0x7f, 0x08, 0x10,       /* key 60, gate 8, step 16 */
+        0x82, 0x00, 0x00,                   /* step 16: back */
+        0x00, 0x3e, 0x7f, 0x08, 0x10,       /* then key 62 */
+        0x83};
     memcpy(sequences, "SMSB", 4); afx_write32(sequences + 4, 2); afx_write32(sequences + 8, sizeof(sequences));
-    afx_write32(sequences + 0x0c, 3);
-    uint32_t at[3] = {0x20, 0xa0, 0xc0};
-    const uint8_t *events[3] = {first, quiet, broken};
-    uint32_t sizes[3] = {sizeof(first), sizeof(quiet), sizeof(broken)};
-    for (uint32_t i = 0; i < 3; ++i) {
+    afx_write32(sequences + 0x0c, SEQUENCES);
+    uint32_t at[SEQUENCES] = {0x30, 0xa0, 0xc0, 0xe0, 0x120, 0x140};
+    const uint8_t *events[SEQUENCES] = {first, quiet, broken, looping, held, twice};
+    uint32_t sizes[SEQUENCES] = {sizeof(first), sizeof(quiet), sizeof(broken), sizeof(looping), sizeof(held),
+                                 sizeof(twice)};
+    for (uint32_t i = 0; i < SEQUENCES; ++i) {
+        assert(at[i] + 12 + sizes[i] <= (i + 1 < SEQUENCES ? at[i + 1] : sizeof(sequences)));
         afx_write32(sequences + 0x10 + 4 * i, at[i]);
         memcpy(sequences + at[i], "SMSD", 4); afx_write32(sequences + at[i] + 4, 136);
         afx_write32(sequences + at[i] + 8, 500);
         memcpy(sequences + at[i] + 12, events[i], sizes[i]);
     }
-    assert(12 + sizeof(first) <= 0x60);
+    assert(12 + sizeof(first) <= 0x60 && at[0] + 0x60 + 5 <= at[1]);
     memcpy(sequences + at[0] + 0x60, referenced, sizeof(referenced));
 
     memcpy(mlt, "SMLT", 4); afx_write32(mlt + 4, 2); afx_write32(mlt + 8, 2);
@@ -121,6 +156,41 @@ static uint32_t decode(const uint8_t *afx, uint32_t bytes, played_t *out, uint32
     }
 }
 
+/* a song's section: its events up to its NEXT, with their ticks */
+static uint32_t decode_section(const uint8_t *afm, uint32_t index, played_t *out, uint32_t room, uint32_t *body_ticks) {
+    afx_song_header_t header;
+    afx_song_image_header_t image_header;
+    assert(afx_song_validate_layout(afm, afx_read32(afm + 8), &header, &image_header) == AFX_OK);
+    const uint8_t *image = afm + header.image_offset;
+    afx_song_section_t section = afx_song_section(image, &image_header, index);
+    const uint8_t *stream = image + section.stream_offset;
+    uint32_t at = 0, tick = 0, count = 0;
+    *body_ticks = section.body_ticks;
+    for (;;) {
+        afx_event_t e;
+        assert(afx_decode_event(stream + at, section.stream_size - at, &e) == AFX_OK);
+        at += e.bytes;
+        if (e.opcode == AFX_OP_NEXT) {
+            assert(e.join == AFX_JOIN_CONTINUE && tick == section.body_ticks);
+            return count;
+        }
+        assert(e.opcode != AFX_OP_END);
+        if (e.opcode == AFX_OP_WAIT8 || e.opcode == AFX_OP_WAIT16 || e.opcode == AFX_OP_WAIT32) {
+            tick += e.wait;
+            continue;
+        }
+        assert(count < room);
+        out[count] = (played_t){.tick = tick, .event = e};
+        ++count;
+    }
+}
+
+static uint32_t count_of(const played_t *played, uint32_t count, uint8_t opcode) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < count; ++i) n += played[i].event.opcode == opcode;
+    return n;
+}
+
 static const played_t *find(const played_t *played, uint32_t count, uint8_t opcode, uint32_t tick, uint32_t which) {
     for (uint32_t i = 0; i < count; ++i)
         if (played[i].event.opcode == opcode && played[i].tick == tick && !which--) return &played[i];
@@ -134,7 +204,7 @@ int main(void) {
     assert(!strcmp(units[0].type, "SMPB") && units[0].bank == 4 && units[0].bytes == BANK_BYTES);
     assert(!strcmp(units[1].type, "SMSB") && units[1].data == mlt + 0x60 + BANK_BYTES);
     assert(afx_mlt_units(mlt, 0x30, units, 4) < 0);
-    assert(afx_mlt_sequence_count(units[1].data, units[1].bytes) == 3);
+    assert(afx_mlt_sequence_count(units[1].data, units[1].bytes) == SEQUENCES);
 
     afx_c_output_t out;
     afx_mlt_report_t report;
@@ -195,9 +265,9 @@ int main(void) {
 
     /* a sequence of no note makes no flow; an unknown event, none either */
     assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 1, units, 1, &out, &report) == 1);
-    assert(report.notes == 0 && !out.afx);
+    assert(report.notes == 0 && report.ignored == 1 && !out.afx);
     assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 2, units, 1, &out, &report) < 0);
-    assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 3, units, 1, &out, &report) < 0);
+    assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, SEQUENCES, units, 1, &out, &report) < 0);
     /* without its bank, nothing plays */
     assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 0, units + 1, 1, &out, &report) == 1);
     assert(report.unplayed == 5);
@@ -225,6 +295,64 @@ int main(void) {
     for (uint32_t i = 0; i < count; ++i)
         if (played[i].event.opcode == AFX_OP_NOTE && played[i].event.setup == 2) fifth = &played[i];
     assert(fifth && fifth->tick == 320);
+    afx_c_output_free(&out);
+
+    /* Loops. A step is 500 * 136 / 65536 ms, about 1.04: each pass of 64
+     * steps lasts 66 ms, of 16 steps 17 ms. */
+    afx_song_header_t song;
+    afx_song_image_header_t image;
+    uint32_t body = 0;
+    /* forever, with a note: a song of two sections, bound to both banks, that
+     * plays on into the passes it repeats, each 66 ms from 17 ms on */
+    assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 3, banks, 2, &out, &report) == 0);
+    assert(out.afm && !out.afx && report.bank_count == 2);
+    assert(afx_song_validate(out.afm, out.afm_bytes, &song) == AFX_OK);
+    assert(afx_song_validate_layout(out.afm, out.afm_bytes, &song, &image) == AFX_OK);
+    assert((song.flags & AFX_FLAG_LANES) && (song.flags & AFX_FLAG_BANKS) && song.voices == 0);
+    assert(afx_read32(out.afm + song.banks_offset) == 1);
+    assert(image.section_count == 2 && image.order_count == 2 && image.loop_index == 1);
+    assert(report.loop_start_ms >= 17 && (report.loop_start_ms - 17) % 66 == 0);
+    assert(report.loop_ms && report.loop_ms % 66 == 0 && report.duration_ms == report.loop_start_ms + report.loop_ms);
+    count = decode_section(out.afm, 0, played, 64, &body);
+    assert(body == report.loop_start_ms && find(played, count, AFX_OP_NOTE, 0, 0));
+    count = decode_section(out.afm, 1, played, 64, &body);
+    assert(body == report.loop_ms);
+    /* each pass: A and B for key 48, B's from the pass before keyed off as
+     * the key comes again; the repeat starts as the first pass after it does */
+    uint32_t passes = report.loop_ms / 66;
+    assert(count_of(played, count, AFX_OP_NOTE) == 2 * passes);
+    for (uint32_t pass = 0; pass < passes; ++pass)
+        assert(find(played, count, AFX_OP_NOTE, pass * 66, 0) && find(played, count, AFX_OP_KEYOFF, pass * 66, 0));
+    /* the key-off at its start is of a voice that started before it */
+    const played_t *first_keyoff = find(played, count, AFX_OP_KEYOFF, 0, 0);
+    for (uint32_t i = 0; i < count && played[i].tick == 0; ++i)
+        assert(played[i].event.opcode != AFX_OP_NOTE || played[i].event.channel != first_keyoff->event.channel ||
+               &played[i] > first_keyoff);
+    afx_c_output_free(&out);
+
+    /* a note, then the loop with nothing in it, from 66 ms: the note and its
+     * key-off, then 17 ms of nothing, again and again. Its one-shot sample of
+     * 2 ms holds the channel 50 ms more, to 52 ms, and the key-off comes at
+     * 66 ms, as the first pass starts: the passes repeat from the second */
+    assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 4, units, 1, &out, &report) == 0);
+    assert(out.afm && afx_song_validate(out.afm, out.afm_bytes, &song) == AFX_OK && !(song.flags & AFX_FLAG_BANKS));
+    assert(report.loop_start_ms == 83 && report.loop_ms == 17 && report.duration_ms == 100 && report.notes == 1);
+    count = decode_section(out.afm, 0, played, 64, &body);
+    assert(body == 83 && count == 2 && find(played, count, AFX_OP_NOTE, 0, 0) &&
+           find(played, count, AFX_OP_KEYOFF, 66, 0));
+    assert(decode_section(out.afm, 1, played, 64, &body) == 0 && body == 17);
+    afx_c_output_free(&out);
+
+    /* twice more: a flow of key 60 at steps 0, 16 and 32, then key 62 */
+    assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 5, units, 1, &out, &report) == 0);
+    assert(out.afx && !out.afm && report.loop_ms == 0 && report.notes == 4 && report.ignored == 0);
+    count = decode(out.afx, out.afx_bytes, played, 64, &header);
+    assert(count_of(played, count, AFX_OP_NOTE) == 4);
+    assert(find(played, count, AFX_OP_NOTE, 0, 0) && find(played, count, AFX_OP_NOTE, 17, 0) &&
+           find(played, count, AFX_OP_NOTE, 33, 0) && find(played, count, AFX_OP_NOTE, 50, 0));
+    /* key 62 after the copies */
+    assert(find(played, count, AFX_OP_NOTE, 50, 0)->values[AFX_FIELD_PITCH] !=
+           find(played, count, AFX_OP_NOTE, 0, 0)->values[AFX_FIELD_PITCH]);
     afx_c_output_free(&out);
     puts("afx_mlt_c: passed");
     return 0;
