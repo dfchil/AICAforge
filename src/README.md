@@ -101,3 +101,15 @@ build/afx_vgm track.vgz track.afx --gain-db -6.4 --adpcm
 
 Outputs are AFB/AFX/AFC/AFV. Defaults are PCM8 and -6.4 dB gain.
 The supported chip is Sega MultiPCM.
+
+## Manatee MLT
+
+```sh
+build/afx_mlt out E0006.MLT E_TEST.MLT
+build/afx_mlt --list out E0006.MLT
+```
+
+Each sequence (SMSB) of the MLT files becomes a music AFX bound to the game's
+own program banks (SMPB), up to four, which go to AFB files byte for byte.
+Give every MLT whose banks the sequence plays. See
+[Manatee MLT sequences](../docs/authoring.md#manatee-mlt-sequences).

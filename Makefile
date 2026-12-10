@@ -22,15 +22,18 @@ BANK_COMPILER := $(BUILD)/afx_bank
 PROFILE_COMPILER := $(BUILD)/afx_profile
 VGM_COMPILER := $(BUILD)/afx_vgm
 N64_COMPILER := $(BUILD)/afx_n64
+MLT_COMPILER := $(BUILD)/afx_mlt
+MLT_TEST := $(BUILD)/test_afx_mlt_c
 SCENE_TOOL := $(BUILD)/afx_scene
 
-all: $(C_COMPILER) $(DEMO_ASSETS) $(BANK_COMPILER) $(PROFILE_COMPILER) $(VGM_COMPILER) $(N64_COMPILER) $(SCENE_TOOL)
+all: $(C_COMPILER) $(DEMO_ASSETS) $(BANK_COMPILER) $(PROFILE_COMPILER) $(VGM_COMPILER) $(N64_COMPILER) $(MLT_COMPILER) $(SCENE_TOOL)
 
-check: all $(C_COMPILER_TEST) $(N64_CSEQ_TEST) $(N64_SFX_TEST)
+check: all $(C_COMPILER_TEST) $(N64_CSEQ_TEST) $(N64_SFX_TEST) $(MLT_TEST)
 	$(MAKE) -C $(FORMAT) check
 	$(C_COMPILER_TEST)
 	$(N64_CSEQ_TEST)
 	$(N64_SFX_TEST)
+	$(MLT_TEST)
 	$(MAKE) -f $(TEST)/cli.mk BIN=$(abspath $(BUILD)) TEST=$(TEST) RESEARCH=research check
 	@set -e; for test in $(filter-out $(TEST)/test_afx_tuner_client.py $(TEST)/test_afx_tuner_example.py,$(sort $(wildcard $(TEST)/test_*.py))); do python3 "$$test"; done
 
@@ -70,11 +73,19 @@ $(N64_COMPILER): $(SRC)/afx_n64.c $(SRC)/afx_n64_cseq.c $(SRC)/afx_n64_cseq.h $(
 	mkdir -p "$(BUILD)"
 	$(CC) $(CFLAGS) -I$(FORMAT)/include -I$(SRC) $(SRC)/afx_n64.c $(SRC)/afx_n64_cseq.c $(SRC)/afx_compile_c.c $(SRC)/afx_sample_c.c $(SRC)/afx_ya2beam.c $(FORMAT)/src/codec.c -lm -o $@
 
+$(MLT_COMPILER): $(SRC)/afx_mlt.c $(SRC)/afx_mlt_c.c $(SRC)/afx_mlt_c.h $(SRC)/afx_compile_c.c $(SRC)/afx_compile_c.h $(FORMAT)/src/codec.c $(FORMAT)/include/aicaflow/codec.h $(FORMAT)/include/aicaflow/format.h
+	mkdir -p "$(BUILD)"
+	$(CC) $(CFLAGS) -I$(FORMAT)/include -I$(SRC) $(SRC)/afx_mlt.c $(SRC)/afx_mlt_c.c $(SRC)/afx_compile_c.c $(FORMAT)/src/codec.c -lm -o $@
+
+$(MLT_TEST): $(TEST)/test_afx_mlt_c.c $(SRC)/afx_mlt_c.c $(SRC)/afx_mlt_c.h $(SRC)/afx_compile_c.c $(SRC)/afx_compile_c.h $(FORMAT)/src/codec.c $(FORMAT)/include/aicaflow/codec.h $(FORMAT)/include/aicaflow/format.h
+	mkdir -p "$(BUILD)"
+	$(CC) $(TEST_CFLAGS) -I$(FORMAT)/include -I$(SRC) $(SRC)/afx_mlt_c.c $(SRC)/afx_compile_c.c $(TEST)/test_afx_mlt_c.c $(FORMAT)/src/codec.c -lm -o $@
+
 $(SCENE_TOOL): $(SRC)/afx_scene.c $(FORMAT)/src/codec.c $(FORMAT)/include/aicaflow/codec.h $(FORMAT)/include/aicaflow/format.h
 	mkdir -p "$(BUILD)"
 	$(CC) $(CFLAGS) -I$(FORMAT)/include $(SRC)/afx_scene.c $(FORMAT)/src/codec.c -o $@
 
-$(C_COMPILER) $(C_COMPILER_TEST) $(N64_CSEQ_TEST) $(N64_SFX_TEST) $(DEMO_ASSETS) $(BANK_COMPILER) $(PROFILE_COMPILER) $(VGM_COMPILER) $(N64_COMPILER) $(SCENE_TOOL): $(wildcard $(FORMAT)/include/aicaflow/*.h)
+$(C_COMPILER) $(C_COMPILER_TEST) $(N64_CSEQ_TEST) $(N64_SFX_TEST) $(DEMO_ASSETS) $(BANK_COMPILER) $(PROFILE_COMPILER) $(VGM_COMPILER) $(N64_COMPILER) $(MLT_COMPILER) $(MLT_TEST) $(SCENE_TOOL): $(wildcard $(FORMAT)/include/aicaflow/*.h)
 
 .PHONY: all check
 

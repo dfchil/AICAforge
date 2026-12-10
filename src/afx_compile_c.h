@@ -180,6 +180,39 @@ int afx_c_compile_events(const afx_c_event_t *events, uint32_t count,
                          uint32_t duration_ticks, uint32_t tick_rate,
                          const afx_c_zone_t *zones, uint32_t zone_count,
                          afx_c_output_t *out);
+/* A bank's payload as the AICA plays it already: a game's own sample bank, say,
+ * whose setups name their samples by offsets into it. */
+typedef struct {
+    const uint8_t *data;
+    uint32_t bytes;
+} afx_c_payload_t;
+/* As afx_c_compile_events, against 1 to AFX_MAX_FLOW_BANKS payloads: the AFB
+ * holds payloads[0] byte for byte, and its identity is that payload's. Each
+ * zone's sample.data must point into one payload, and the zone's setup takes
+ * the sample at that offset, so the flow binds to the payloads wherever they
+ * are already loaded. With more than one, the flow has AFX_FLAG_BANKS: slot n
+ * is payloads[n], whose identity the bank list names, and a sample's offset in
+ * its payload must be below 1 << AFX_BANK_SLOT_SHIFT. Every payload must hold
+ * a zone's sample. */
+int afx_c_compile_events_payload(const afx_c_event_t *events, uint32_t count,
+                                 uint32_t duration_ticks, uint32_t tick_rate,
+                                 const afx_c_zone_t *zones, uint32_t zone_count,
+                                 const afx_c_payload_t *payloads, uint32_t payload_count,
+                                 afx_c_output_t *out);
+/* As afx_c_compile_events_payload, with a lane per local channel (AICAflow
+ * lanes, which afx_instance_lanes_set moves at run time): lanes holds
+ * lane_channels entries, each below AFX_MAX_FLOW_CHANNELS, at least the
+ * channels the flow uses. */
+int afx_c_compile_events_payload_lanes(const afx_c_event_t *events, uint32_t count,
+                                       uint32_t duration_ticks, uint32_t tick_rate,
+                                       const afx_c_zone_t *zones, uint32_t zone_count,
+                                       const afx_c_payload_t *payloads, uint32_t payload_count,
+                                       const uint8_t *lanes, uint32_t lane_channels,
+                                       afx_c_output_t *out);
+/* A payload's identity as an AFB or a bank list names it. */
+void afx_c_payload_identity(const afx_c_payload_t *payload, uint32_t *low, uint32_t *high);
+/* The AFB that holds payload byte for byte, in a buffer for free(). */
+int afx_c_payload_bank(const afx_c_payload_t *payload, uint8_t **afb, uint32_t *afb_bytes);
 /* A song (AICAflow's AFM, firmware ABI 14): sections played in an order.
  * A section's events are in ticks from its start, on its own local channels,
  * and may include AFX_OP_FREE (give the channel's voice back to the pool).
@@ -256,6 +289,14 @@ int afx_c_compile_song_lanes(const afx_c_section_t *sections, uint32_t section_c
                              const uint8_t *lanes, uint32_t lane_channels,
                              uint32_t tick_rate, const afx_c_zone_t *zones, uint32_t zone_count,
                              afx_c_output_t *out);
+/* As afx_c_compile_song_lanes, against bank images as they are, as
+ * afx_c_compile_events_payload_lanes takes them: payloads[0] is the AFB, and
+ * with more than one the song has AFX_FLAG_BANKS and lists the others. */
+int afx_c_compile_song_payload_lanes(const afx_c_section_t *sections, uint32_t section_count,
+                                     const uint16_t *order, uint32_t order_count, uint32_t loop_index,
+                                     uint32_t tick_rate, const afx_c_zone_t *zones, uint32_t zone_count,
+                                     const afx_c_payload_t *payloads, uint32_t payload_count,
+                                     const uint8_t *lanes, uint32_t lane_channels, afx_c_output_t *out);
 
 /* Compile a resolved timeline against one explicit sample. All output sidecars
  * are allocated with the AFB/AFX pair and released by afx_c_output_free(). */
