@@ -9,7 +9,10 @@
  * registers are the voice's AICA setup; its pitch follows the key from the
  * split's base note and fine tune and the channel's bend, its level the
  * velocity by the split's curve and the channel's volume and expression by
- * the bank's first curve, and its pan the channel's. */
+ * the bank's first curve, and its pan the split's own moved by the channel's,
+ * through manatee.drv 2.02.08's table: a MIDI pan of 48 to 79 sounds in the
+ * middle, and the side away from it falls a 3 dB step lower each 8, 8, 8, 4,
+ * 4, 4, 2, 2, 2, 1, 1, 1, 1, 1 and 1 pans further out. */
 #include "afx_mlt_c.h"
 
 #include <aicaflow/codec.h>
@@ -39,6 +42,8 @@ enum {
     ENV_RATE = 0x1f, ENV_KRS_SHIFT = 10, ENV_KRS = 15,
     PITCH_OCTAVE_SHIFT = 11, PITCH_OCTAVE = 15, PITCH_FNS = 0x3ff,
     DIRECT_LEVEL = 0xff00, MIX_TOTAL_SHIFT = 8, MIX_LOW = 0x00ff,
+    /* DIRECT's pan: 3 dB steps off the far side, PAN_LEFT for a pan to the left */
+    PAN_STEP_MASK = 0x0f, PAN_LEFT = 0x10, PAN_STEPS = 15, PAN_MIDDLE = 64, PAN_HELD = 16,
     MIDI_MAX = 127, BEND_MIDDLE = 0x2000, BEND_SHIFT = 7,
     CONTROL_BANK = 0, CONTROL_BANK_LOW = 32, CONTROL_VOLUME = 7, CONTROL_PAN = 10,
     CONTROL_EXPRESSION = 11, CONTROL_SOUND_OFF = 120, CONTROL_RESET = 121, CONTROL_NOTES_OFF = 123,
@@ -140,18 +145,8 @@ static const uint8_t falls[128] = {
     23,  22,  21,  21,  20,  19,  19,  18,  17,  17,  16,  15,  15,  14,  13,  13,  12,  11,
     11,  10,  10,  9,   8,   8,   7,   7,   6,   5,   5,   4,   4,   3,   3,   2,   2,   1,
     1,   0};
-/* the AICA's pan for a MIDI pan: the side away from it falls by the pan's
- * share in 3 dB steps, to silence at 0 and 127. 0x10 lowers the right */
-static const uint8_t pans[128] = {
-    0x1f, 0x1c, 0x1a, 0x19, 0x18, 0x17, 0x17, 0x16, 0x16, 0x16, 0x15, 0x15, 0x15, 0x15, 0x14,
-    0x14, 0x14, 0x14, 0x14, 0x14, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x12, 0x12, 0x12,
-    0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
-    0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10,
-    0x10, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
-    0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x03, 0x03, 0x03, 0x03,
-    0x03, 0x03, 0x03, 0x03, 0x04, 0x04, 0x04, 0x04, 0x04, 0x05, 0x05, 0x05, 0x05, 0x06, 0x06,
-    0x06, 0x07, 0x07, 0x08, 0x09, 0x0a, 0x0c, 0x0f};
+/* the runs of MIDI pans, out from the middle's, that give each step of DIRECT's pan */
+static const uint8_t pan_runs[PAN_STEPS] = {8, 8, 8, 4, 4, 4, 2, 2, 2, 1, 1, 1, 1, 1, 1};
 /* the share of an octave each quarter of the four rates in which a decay's
  * time halves leaves of it, in thousandths */
 static const uint16_t rate_quarters[4] = {1000, 841, 707, 595};
@@ -429,8 +424,26 @@ static uint16_t mix_word(const programs_t *programs, const voice_t *voice, const
     return (uint16_t)((uint32_t)total << MIX_TOTAL_SHIFT | (split->mix & MIX_LOW));
 }
 
+/* The MIDI pan the driver reads a split's own pan as: the middle of its run. */
+static int split_pan(uint16_t direct) {
+    int steps = direct & PAN_STEP_MASK, pan = PAN_MIDDLE + PAN_HELD;
+    if (!steps) return PAN_MIDDLE;
+    for (int i = 0; i < steps - 1; ++i) pan += pan_runs[i];
+    pan += pan_runs[steps - 1] / 2;
+    return direct & PAN_LEFT ? MIDI_MAX - pan : pan;
+}
+
+/* DIRECT's pan for a MIDI pan, which the driver keeps within 0 to 127. */
+static uint16_t chip_pan(int pan) {
+    pan = pan < 0 ? 0 : pan > MIDI_MAX ? MIDI_MAX : pan;
+    int away = pan >= PAN_MIDDLE ? pan - (PAN_MIDDLE + PAN_HELD) : PAN_MIDDLE - PAN_HELD - 1 - pan, steps = 0;
+    while (steps < PAN_STEPS && away >= 0) away -= pan_runs[steps++];
+    return (uint16_t)(pan >= PAN_MIDDLE || !steps ? steps : PAN_LEFT | steps);
+}
+
 static uint16_t direct_word(const voice_t *voice, const channel_t *channel) {
-    return (uint16_t)((voice->split->direct & DIRECT_LEVEL) | pans[channel->pan & MIDI_MAX]);
+    uint16_t direct = voice->split->direct;
+    return (uint16_t)((direct & DIRECT_LEVEL) | chip_pan(split_pan(direct) + channel->pan - PAN_MIDDLE));
 }
 
 static int32_t pitch_cents(uint16_t word) {
@@ -707,7 +720,7 @@ int afx_mlt_compile_sequence(const uint8_t *smsb, uint32_t bytes, uint32_t numbe
     b.report.ignored = parser.ignored;
     for (int c = 0; c < AFX_MAX_FLOW_CHANNELS; ++c) b.owner[c] = NONE;
     for (int c = 0; c < CHANNELS; ++c)
-        b.channels[c] = (channel_t){.volume = 100, .expression = MIDI_MAX, .pan = 64, .bend = BEND_MIDDLE};
+        b.channels[c] = (channel_t){.volume = 100, .expression = MIDI_MAX, .pan = PAN_MIDDLE, .bend = BEND_MIDDLE};
     uint32_t end = 0;
     for (uint32_t i = 0; i < parser.count; ++i) {
         const message_t *m = &parser.messages[i];

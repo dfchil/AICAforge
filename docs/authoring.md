@@ -424,12 +424,12 @@ Each layer of a note's program plays the first split that matches the key and
 velocity. The pitch follows the split's base key and fine tune and the
 channel's bend, with each layer's bend range. The level follows velocity,
 volume (CC7) and expression (CC11) through the bank's level curves, and the
-pan follows CC10. CC120 and CC123 key off, and CC121 resets expression and
-bend. Tempo changes, references and step and gate extensions are followed, at
-1000 ticks per second. A voice takes a free AICA channel, else the one that
-falls silent soonest (a steal). It holds the channel until its release ends,
-or until a one-shot sample ends. Envelopes, LFO and filter run as the split's
-registers set them.
+pan is the split's own moved by CC10, as Manatee's table gives it. CC120 and
+CC123 key off, and CC121 resets expression and bend. Tempo changes, references
+and step and gate extensions are followed, at 1000 ticks per second. A voice
+takes a free AICA channel, else the one that falls silent soonest (a steal).
+It holds the channel until its release ends, or until a one-shot sample ends.
+Envelopes, LFO and filter run as the split's registers set them.
 
 Every flow has `AFX_FLAG_LANES`, with all its channels on lane 0. Manatee
 moves the pan and pitch of all a port plays (`sdMidiSetPan`,

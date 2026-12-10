@@ -17,6 +17,7 @@ the commit history.
   events against bank images as they are, `afx_c_compile_events_payload_lanes()`
   does so with a lane map, and `afx_c_payload_bank()` and
   `afx_c_payload_identity()` give such a bank's AFB and identity.
+  The pan is the split's own moved by CC10, through Manatee's table.
 - AFBM `coding <song> <pcm8|adpcm> <rom-start>...`: afx_vgm codes each named
   sample of a MultiPCM recording, by its start in the sample ROM, as PCM8 or
   ADPCM; the rest follow `--adpcm`. Without coding lines the output is

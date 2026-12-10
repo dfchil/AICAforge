@@ -46,6 +46,8 @@ static void build(void) {
     layer(0x80, SPLIT_A); layer(0x90, SPLIT_A); layer(0xa0, SPLIT_B); layer(0xb0, SPLIT_NOISE);
     split(SPLIT_A, 0x0000, SAMPLE_A, 0, 99, 127, 0x0020);
     split(SPLIT_B, 0x0200, SAMPLE_B, 10, 49, 59, 0x1020);
+    /* B's own pan: 5 steps right, which the driver reads as a MIDI pan of 110 */
+    afx_write16(bank + SPLIT_B + 2 * AFX_FIELD_DIRECT, 0x0f05);
     split(SPLIT_NOISE, 0x0400, SAMPLE_A, 0, 99, 127, 0x0020);
     for (uint32_t i = 0; i < 150; ++i) afx_write16(bank + SAMPLE_A + 2 * i, (uint16_t)(i * 300));
 
@@ -57,6 +59,7 @@ static void build(void) {
         0xe0, 0x7f, 0x00,                   /* step 32: bend up all the way */
         0xb1, 0x20, 0x04, 0x00,             /* channel 1: bank 4, program 1 */
         0xc1, 0x01, 0x00,
+        0xb1, 0x0a, 0x28, 0x00,             /* pan 40 */
         0x11, 0x30, 0x40, 0x05, 0x00, 0x10, /* step 32: key 48, two-byte step 16 */
         0x8c,                               /* the next step 0x100 longer */
         0x00, 0x3c, 0x40, 0x01, 0x00,       /* step 48: key 60 again */
@@ -183,6 +186,8 @@ int main(void) {
     assert(a && b && a->event.setup == 0 && b->event.setup == 1);
     assert(a->event.channel != note->event.channel && b->event.channel != a->event.channel);
     assert(a->values[AFX_FIELD_PITCH] == (uint16_t)(15u << 11) && (b->values[AFX_FIELD_MIX] >> 8) > 0x10);
+    /* at the channel's pan of 40: A a step left, and B's 110 moved to 86, a step right */
+    assert(a->values[AFX_FIELD_DIRECT] == 0x0f11 && b->values[AFX_FIELD_DIRECT] == 0x0f01);
     /* step 48 and the referenced note at 304 */
     assert(find(played, count, AFX_OP_NOTE, 50, 0) && find(played, count, AFX_OP_NOTE, 315, 0));
     assert(!find(played, count, AFX_OP_NOTE, 315, 1));
