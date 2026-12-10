@@ -3,7 +3,8 @@
 [Documentation](README.md)
 
 The supported offline authoring tools are native C. Choose an importer for the
-actual source: MIDI/SF2 or raw PCM, N64 CSeq/ALBank, or Sega MultiPCM VGM/VGZ.
+actual source: MIDI/SF2 or raw PCM, N64 CSeq/ALBank, Sega MultiPCM VGM/VGZ,
+or Sega Manatee MLT sequences.
 All lower into the same AICA register/event representation and emit the same
 bank-bound playback model. A game integration can separately group its SFX
 with an [AFSFX residency map](specs/afsfx.md).
@@ -389,6 +390,47 @@ while exposed ones stay PCM8. A map names no `source` or `map` lines for a VGM:
 the recording carries its samples. `afx_c_split_sections`, `afx_c_compile_windows`,
 `afx_c_sample_reach` and `afx_c_trim_zones` do the same for any importer.
 
+## Manatee MLT sequences
+
+```sh
+build/afx_mlt out E0006.MLT E_TEST.MLT
+build/afx_mlt --list out E0006.MLT
+```
+
+Sega's Dreamcast sound driver (Manatee) keeps a game's sound in MLT files. A
+program bank (SMPB) there is already the image the AICA plays: each split
+begins with the channel registers that play it, over a sample at an offset in
+the bank. `afx_mlt` turns each sequence of a sequence bank (SMSB) into a music
+AFX bound to the program banks as they are. Each AFB it writes is a bank byte
+for byte, so a game that loads the bank itself binds the flow to its own copy
+through the AFB identity.
+
+Sequence N of sequence bank B in `STEM.MLT` becomes `out/STEM_B_N.afx`, and
+each program bank a flow plays becomes `out/HOLDER_smpbB.afb`, where HOLDER is
+the MLT that holds the bank. Each sequence gets a report line: notes, voices,
+unplayed notes, noise voices, AICA channels, steals, ignored events, length
+and banks. `--list` also lists the units and writes nothing.
+
+A channel selects its program bank with CC0 or CC32; a channel with no select
+plays bank 0. The bank comes from the sequence's own MLT, else from the next
+input that holds a bank of that number. Give every MLT the game holds while
+the sequence plays: for a Sonic Adventure 2 cutscene, that is the event's MLT
+and `E_TEST.MLT`, which the game loads first. A flow plays from up to four
+banks. With more than one, it has `AFX_FLAG_BANKS`, with the sequence's own
+bank in slot 0, and needs firmware ABI 13 (see
+[Several banks](https://github.com/dfchil/AICAflow/blob/main/driver/format/docs/assets.md#several-banks)).
+
+Each layer of a note's program plays the first split that matches the key and
+velocity. The pitch follows the split's base key and fine tune and the
+channel's bend, with each layer's bend range. The level follows velocity,
+volume (CC7) and expression (CC11) through the bank's level curves, and the
+pan follows CC10. CC120 and CC123 key off, and CC121 resets expression and
+bend. Tempo changes, references and step and gate extensions are followed, at
+1000 ticks per second. A voice takes a free AICA channel, else the one that
+falls silent soonest (a steal). It holds the channel until its release ends,
+or until a one-shot sample ends. Envelopes, LFO and filter run as the split's
+registers set them.
+
 ## Output and resource budgets
 
 The shared emitter generates AFC checkpoints at tick zero and every 10 authored
@@ -448,6 +490,9 @@ See [Testing](testing.md) for output validation and troubleshooting.
 - N64 CSeq and OoT AudioSeq use different parsers. AudioSeq has only an
   experimental reader. Other N64 SFX chain conventions need source-specific
   lowering; B1 alone does not guarantee DKR-compatible SFX.
+- Manatee MLT: noise splits are counted, not played. Sequence loops, sysex,
+  pressure and controllers other than those above are counted as ignored, so
+  a flow plays its sequence once. Effect banks (SFPB/SFOB) are not read.
 
 The public validator and shared emitter enforce the output contract described
 in the [format reference](../dependencies/AICAflow/driver/format/docs/assets.md).

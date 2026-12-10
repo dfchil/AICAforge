@@ -7,6 +7,14 @@ the commit history.
 
 ### Added
 
+- `afx_mlt OUTPUT_DIR INPUT.MLT [MORE.MLT ...]`: the sequences of Sega's
+  Dreamcast sound driver (Manatee MLT: SMSB) become music AFX bound to the
+  game's own program banks (SMPB), which it writes as AFB byte for byte. A flow
+  plays from up to four banks, with `AFX_FLAG_BANKS` where there is more than
+  one. Library: `afx_mlt_units()`, `afx_mlt_sequence_count()` and
+  `afx_mlt_compile_sequence()`; `afx_c_compile_events_payload()` compiles
+  events against bank images as they are, and `afx_c_payload_bank()` and
+  `afx_c_payload_identity()` give such a bank's AFB and identity.
 - AFBM `coding <song> <pcm8|adpcm> <rom-start>...`: afx_vgm codes each named
   sample of a MultiPCM recording, by its start in the sample ROM, as PCM8 or
   ADPCM; the rest follow `--adpcm`. Without coding lines the output is
