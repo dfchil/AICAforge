@@ -423,8 +423,11 @@ bank in slot 0, and needs firmware ABI 13 (see
 
 Each layer of a note's program plays the first split that matches the key and
 velocity. The pitch follows the split's base key and fine tune and the
-channel's bend, with each layer's bend range. The level follows velocity,
-volume (CC7) and expression (CC11) through the bank's level curves, and the
+channel's bend, with each layer's bend range. The level is Manatee's: the
+product of the velocity through the split's curve, volume (CC7), expression
+(CC11) and the room the split's own total level leaves, through the driver's
+table of total levels, so a split's total level of 20 plays at 7 and CC7 100
+at 17, at a port's middle volume (`sdMidiSetVol` isn't in the flow). The
 pan is the split's own moved by CC10, as Manatee's table gives it. CC64 is
 the driver's hold pedal: with bit 0x40 in its value it holds the voices whose
 keys are down and those to come, and their key-offs wait until it comes up.

@@ -1,6 +1,6 @@
-/* afx_mlt_c on an MLT built here: a program bank of two programs and a
- * sequence bank of eight sequences, four of them with loops, and a second
- * program bank. */
+/* afx_mlt_c on an MLT built here: a program bank of four programs and two
+ * velocity curves, a sequence bank of nine sequences, four of them with
+ * loops, and a second program bank, without curves. */
 #include "afx_mlt_c.h"
 
 #include <aicaflow/codec.h>
@@ -10,11 +10,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { BANK_BYTES = 0x400, SPLIT_A = 0x100, SPLIT_B = 0x130, SPLIT_NOISE = 0x160, SAMPLE_A = 0x200, SAMPLE_B = 0x300 };
+enum {
+    BANK_BYTES = 0x500, SPLIT_A = 0x100, SPLIT_B = 0x130, SPLIT_NOISE = 0x160, SPLIT_C = 0x190, SPLIT_D = 0x1c0,
+    SAMPLE_A = 0x200, SAMPLE_B = 0x300, CURVES = 0x400
+};
 
 static uint8_t bank[BANK_BYTES], bank5[BANK_BYTES];
-enum { SEQUENCES = 8 };
-static uint8_t sequences[0x200];
+enum { SEQUENCES = 9 };
+static uint8_t sequences[0x240];
 static uint8_t mlt[0x20 + 2 * 0x20 + BANK_BYTES + sizeof(sequences)];
 
 static void split(uint32_t at, uint16_t control, uint16_t sample, uint16_t loop_start, uint16_t loop_end,
@@ -40,12 +43,19 @@ static void layer(uint32_t at, uint32_t splits) {
 
 static void build(void) {
     memcpy(bank, "SMPB", 4); afx_write32(bank + 4, 2); afx_write32(bank + 8, BANK_BYTES);
-    afx_write32(bank + 0x10, 0x30); afx_write32(bank + 0x14, 2);
+    afx_write32(bank + 0x10, 0x30); afx_write32(bank + 0x14, 4);
+    afx_write32(bank + 0x18, CURVES); afx_write32(bank + 0x1c, 2);
     afx_write32(bank + 0x30, 0x40); afx_write32(bank + 0x34, 0x60);
-    /* program 0: split A; program 1: A, then B below key 60, then noise */
+    afx_write32(bank + 0x38, 0x50); afx_write32(bank + 0x3c, 0x70);
+    /* program 0: split A; program 1: A, then B below key 60, then noise;
+     * program 2: C; program 3: D */
     afx_write32(bank + 0x40, 0x80);
     afx_write32(bank + 0x60, 0x90); afx_write32(bank + 0x64, 0xa0); afx_write32(bank + 0x68, 0xb0);
+    afx_write32(bank + 0x50, 0xc0); afx_write32(bank + 0x70, 0xd0);
     layer(0x80, SPLIT_A); layer(0x90, SPLIT_A); layer(0xa0, SPLIT_B); layer(0xb0, SPLIT_NOISE);
+    layer(0xc0, SPLIT_C); layer(0xd0, SPLIT_D);
+    /* curve 0 the identity, as in Sonic Adventure 2's banks; curve 1 halves */
+    for (uint32_t x = 0; x < 128; ++x) { bank[CURVES + x] = (uint8_t)x; bank[CURVES + 128 + x] = (uint8_t)(x / 2); }
     split(SPLIT_A, 0x0000, SAMPLE_A, 0, 99, 127, 0x0020);
     split(SPLIT_B, 0x0200, SAMPLE_B, 10, 49, 59, 0x1020);
     /* B's own pan: 5 steps right, which the driver reads as a MIDI pan of 110;
@@ -54,6 +64,10 @@ static void build(void) {
     afx_write16(bank + SPLIT_B + 2 * AFX_FIELD_DIRECT, 0x0805);
     afx_write16(bank + SPLIT_B + 2 * AFX_FIELD_DSP_SEND, 0x0073);
     split(SPLIT_NOISE, 0x0400, SAMPLE_A, 0, 99, 127, 0x0020);
+    /* C: B's looping sample at a total level of 20; D: A's by curve 1 */
+    split(SPLIT_C, 0x0200, SAMPLE_B, 10, 49, 127, 0x1420);
+    split(SPLIT_D, 0x0000, SAMPLE_A, 0, 99, 127, 0x0020);
+    bank[SPLIT_D + 0x2a] = 1;
     for (uint32_t i = 0; i < 150; ++i) afx_write16(bank + SAMPLE_A + 2 * i, (uint16_t)(i * 300));
 
     static const uint8_t first[] = {
@@ -133,12 +147,30 @@ static void build(void) {
         0x00, 0x35, 0x7f, 0x08, 0x10,       /* key 53, gate 8, step 16 */
         0xb0, 0x07, 0x7f, 0x00,             /* step 64: the sequence's last event */
         0x83};
+    /* levels: C's total level, volume, expression and the reset, then A and D */
+    static const uint8_t levels[] = {
+        0xb0, 0x20, 0x04, 0x00,             /* channel 0: bank 4, program 2, full volume */
+        0xc0, 0x02, 0x00,
+        0xb0, 0x07, 0x7f, 0x00,
+        0x00, 0x3c, 0x7f, 0x20, 0x08,       /* step 0: key 60, gate 32, step 8 */
+        0xb0, 0x07, 0x64, 0x08,             /* step 8: volume 100 */
+        0xb0, 0x0b, 0x40, 0x00,             /* step 16: expression 64 */
+        0xb1, 0x20, 0x04, 0x00,             /* channel 1: bank 4, program 0, volume 100 */
+        0xc1, 0x00, 0x00,
+        0xb1, 0x07, 0x64, 0x00,
+        0x01, 0x3c, 0x7f, 0x08, 0x00,       /* key 60 */
+        0xb2, 0x20, 0x04, 0x00,             /* channel 2: bank 4, program 3, full volume */
+        0xc2, 0x03, 0x00,
+        0xb2, 0x07, 0x7f, 0x00,
+        0x02, 0x3c, 0x7f, 0x08, 0x08,       /* key 60, step 8 */
+        0xb0, 0x79, 0x00, 0x08,             /* step 24: reset, expression back to 127 */
+        0x83};
     memcpy(sequences, "SMSB", 4); afx_write32(sequences + 4, 2); afx_write32(sequences + 8, sizeof(sequences));
     afx_write32(sequences + 0x0c, SEQUENCES);
-    uint32_t at[SEQUENCES] = {0x30, 0xa0, 0xc0, 0xe0, 0x120, 0x140, 0x170, 0x1a0};
-    const uint8_t *events[SEQUENCES] = {first, quiet, broken, looping, held, twice, pedal, pedalled};
+    uint32_t at[SEQUENCES] = {0x34, 0xa0, 0xc0, 0xe0, 0x120, 0x140, 0x170, 0x1a0, 0x1f0};
+    const uint8_t *events[SEQUENCES] = {first, quiet, broken, looping, held, twice, pedal, pedalled, levels};
     uint32_t sizes[SEQUENCES] = {sizeof(first), sizeof(quiet), sizeof(broken), sizeof(looping), sizeof(held),
-                                 sizeof(twice), sizeof(pedal), sizeof(pedalled)};
+                                 sizeof(twice), sizeof(pedal), sizeof(pedalled), sizeof(levels)};
     for (uint32_t i = 0; i < SEQUENCES; ++i) {
         assert(at[i] + 12 + sizes[i] <= (i + 1 < SEQUENCES ? at[i + 1] : sizeof(sequences)));
         afx_write32(sequences + 0x10 + 4 * i, at[i]);
@@ -159,8 +191,9 @@ static void build(void) {
     }
     memcpy(mlt + offsets[0], bank, BANK_BYTES);
     memcpy(mlt + offsets[1], sequences, sizeof(sequences));
-    /* bank 5: the same programs over other samples */
+    /* bank 5: the same programs over other samples, without curves */
     memcpy(bank5, bank, BANK_BYTES);
+    afx_write32(bank5 + 0x1c, 0);
     for (uint32_t i = 0; i < 150; ++i) afx_write16(bank5 + SAMPLE_A + 2 * i, (uint16_t)(i * 200));
 }
 
@@ -283,7 +316,11 @@ int main(void) {
         assert(afx_read32(relocations + 12 * s + 4) == samples[s] && afx_read32(relocations + 12 * s + 8) == sample_bytes[s]);
     }
 
-    /* step 0: key 60 at its split's pitch, full level, in the middle */
+    /* step 0: key 60 at its split's pitch, full level, in the middle. A
+     * level is the driver's: velocity v by the split's curve, volume and
+     * expression ve = ((cc7 + 1) * (cc11 + 1) - 1) >> 7 and the split's total
+     * level tl make ((v + 1) * (ve + 1) * (256 - tl) - 1) >> 14, 255 here,
+     * which the driver's table plays at a total level of 0 */
     const played_t *note = find(played, count, AFX_OP_NOTE, 0, 0);
     assert(note && note->event.setup == 0);
     assert(note->values[AFX_FIELD_PITCH] == 0 && note->values[AFX_FIELD_MIX] == 0x0020 &&
@@ -299,7 +336,10 @@ int main(void) {
     const played_t *a = find(played, count, AFX_OP_NOTE, 33, 0), *b = find(played, count, AFX_OP_NOTE, 33, 1);
     assert(a && b && a->event.setup == 0 && b->event.setup == 1);
     assert(a->event.channel != note->event.channel && b->event.channel != a->event.channel);
-    assert(a->values[AFX_FIELD_PITCH] == (uint16_t)(15u << 11) && (b->values[AFX_FIELD_MIX] >> 8) > 0x10);
+    assert(a->values[AFX_FIELD_PITCH] == (uint16_t)(15u << 11));
+    /* velocity 64 at the volume of 100: A makes 102, which plays at 61, and
+     * B, with its total level of 16, 96, which plays at 65 */
+    assert(a->values[AFX_FIELD_MIX] == 0x3d20 && b->values[AFX_FIELD_MIX] == 0x4120);
     /* at the channel's pan of 40: A a step left, and B's 110 moved to 86, a
      * step right, at B's direct level of 8 as the driver plays it, 10 */
     assert(a->values[AFX_FIELD_DIRECT] == 0x0f11 && b->values[AFX_FIELD_DIRECT] == 0x0a01);
@@ -341,6 +381,9 @@ int main(void) {
     for (uint32_t i = 0; i < count; ++i)
         if (played[i].event.opcode == AFX_OP_NOTE && played[i].event.setup == 2) fifth = &played[i];
     assert(fifth && fifth->tick == 320);
+    /* bank 5 has no curves: the velocity is its own level, as curve 0's is,
+     * and the volume of 100 makes 201, which plays at 17 */
+    assert(fifth->values[AFX_FIELD_MIX] == 0x1120);
     afx_c_output_free(&out);
 
     /* Loops. A step is 500 * 136 / 65536 ms, about 1.04: each pass of 64
@@ -425,6 +468,28 @@ int main(void) {
         const played_t *voice_b = find(played, count, AFX_OP_NOTE, starts[n], 1);
         assert(voice_b && voice_b->event.setup == 1 && keyoff_tick(played, count, voice_b) == keyoffs[n]);
     }
+    afx_c_output_free(&out);
+
+    /* levels: C's total level of 20 at full velocity and volume makes 235,
+     * which plays at 7; volume 100 makes 186, at 22; expression 64 then
+     * makes ve 51 and 95, at 66; the reset brings back 186. A at volume 100
+     * makes 201, at 17, and D's velocity by curve 1, 63, makes 127, at 48 */
+    assert(afx_mlt_compile_sequence(units[1].data, units[1].bytes, 8, units, 1, &out, &report) == 0);
+    assert(out.afx && report.notes == 3 && report.voices == 3 && report.ignored == 0);
+    count = decode(out.afx, out.afx_bytes, played, 64, &header);
+    const played_t *c = find(played, count, AFX_OP_NOTE, 0, 0), *a_note = find(played, count, AFX_OP_NOTE, 17, 0),
+                   *d = find(played, count, AFX_OP_NOTE, 17, 1);
+    assert(c && a_note && d && c->values[AFX_FIELD_MIX] == 0x0720);
+    assert(a_note->values[AFX_FIELD_MIX] == 0x1120 && d->values[AFX_FIELD_MIX] == 0x3020);
+    static const uint16_t patched[3] = {0x1620, 0x4220, 0x1620};
+    uint32_t patches = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (played[i].event.opcode != AFX_OP_PATCH || !(played[i].event.mask & (1u << AFX_FIELD_MIX))) continue;
+        assert(patches < 3 && played[i].event.channel == c->event.channel &&
+               played[i].values[AFX_FIELD_MIX] == patched[patches]);
+        ++patches;
+    }
+    assert(patches == 3);
     afx_c_output_free(&out);
     puts("afx_mlt_c: passed");
     return 0;
