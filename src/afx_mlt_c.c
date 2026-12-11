@@ -42,6 +42,10 @@ enum {
     ENV_RATE = 0x1f, ENV_KRS_SHIFT = 10, ENV_KRS = 15,
     PITCH_OCTAVE_SHIFT = 11, PITCH_OCTAVE = 15, PITCH_FNS = 0x3ff,
     DIRECT_LEVEL = 0xff00, MIX_TOTAL_SHIFT = 8, MIX_LOW = 0x00ff,
+    /* the levels the driver remaps: DSP_SEND's IMXL over its ISEL, and DIRECT's
+     * DISDL in quarters, with its reserved bits 7 and 6, over its pan */
+    SEND_LEVEL = 0xf0, SEND_SELECT = 0x0f, DIRECT_QUARTERS_SHIFT = 6, DIRECT_PAN = 0x1f,
+    LEVEL_SHIFT_SEND = 4, LEVEL_SHIFT_DIRECT = 8, DRIVER_LEVELS = 64,
     /* DIRECT's pan: 3 dB steps off the far side, PAN_LEFT for a pan to the left */
     PAN_STEP_MASK = 0x0f, PAN_LEFT = 0x10, PAN_STEPS = 15, PAN_MIDDLE = 64, PAN_HELD = 16,
     MIDI_MAX = 127, BEND_MIDDLE = 0x2000, BEND_SHIFT = 7,
@@ -161,6 +165,32 @@ static const uint8_t pan_runs[PAN_STEPS] = {8, 8, 8, 4, 4, 4, 2, 2, 2, 1, 1, 1, 
 /* the share of an octave each quarter of the four rates in which a decay's
  * time halves leaves of it, in thousandths */
 static const uint16_t rate_quarters[4] = {1000, 841, 707, 595};
+/* the level a split's DSP send or direct level plays at, from its level in
+ * quarters moved by the port's: manatee.drv's table at 0x5070 */
+static const uint8_t driver_levels[DRIVER_LEVELS] = {
+    0,  1,  1,  2,  2,  3,  3,  3,  4,  4,  4,  5,  5,  5,  6,  6,  6,  7,  7,  7,  8,  8,
+    8,  8,  9,  9,  9,  9,  10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 12, 12, 12, 12, 12, 13,
+    13, 13, 13, 13, 13, 14, 14, 14, 14, 14, 14, 14, 15, 15, 15, 15, 15, 15, 15, 15};
+
+/* a level in quarters as the driver plays it at a note's start, moved by its
+ * port's fx or direct level (-128 to 127, the middle 0) */
+static uint16_t driver_level(int quarters, int port_level) {
+    quarters += ((port_level + 128) >> 1) - 64;
+    quarters = quarters < 0 ? 0 : quarters >= DRIVER_LEVELS ? DRIVER_LEVELS - 1 : quarters;
+    return driver_levels[quarters];
+}
+
+/* a split's DSP_SEND and DIRECT words as the driver writes them at a note's
+ * start, at a port's middle level. A channel's CC91 moves the send too, but
+ * no game's sequence has one: it is ignored, as the port's levels are */
+static uint16_t driver_send(uint16_t send) {
+    return (uint16_t)(driver_level((send & SEND_LEVEL) >> 2, 0) << LEVEL_SHIFT_SEND | (send & SEND_SELECT));
+}
+
+static uint16_t driver_direct(uint16_t direct) {
+    return (uint16_t)(driver_level((direct >> DIRECT_QUARTERS_SHIFT) & (DRIVER_LEVELS - 1), 0) << LEVEL_SHIFT_DIRECT |
+                      (direct & DIRECT_PAN));
+}
 
 static int within(uint32_t at, uint32_t size, uint32_t bytes) { return at <= bytes && size <= bytes - at; }
 
@@ -449,7 +479,7 @@ static int programs_read(programs_t *out, const afx_mlt_unit_t *unit) {
                         split->loop_end = afx_read16(r + 2 * AFX_FIELD_LOOP_END);
                         split->env_dr = afx_read16(r + 2 * AFX_FIELD_ENV_DR);
                         split->pitch = afx_read16(r + 2 * AFX_FIELD_PITCH);
-                        split->direct = afx_read16(r + 2 * AFX_FIELD_DIRECT);
+                        split->direct = driver_direct(afx_read16(r + 2 * AFX_FIELD_DIRECT));
                         split->mix = afx_read16(r + 2 * AFX_FIELD_MIX);
                         split->key_low = r[SPLIT_KEY_LOW]; split->key_high = r[SPLIT_KEY_HIGH];
                         split->velocity_low = r[SPLIT_VELOCITY_LOW]; split->velocity_high = r[SPLIT_VELOCITY_HIGH];
@@ -625,11 +655,15 @@ static int zone_of(builder_t *b, programs_t *programs, uint32_t s, uint32_t *zon
     z->sample.bytes = format == AFX_PCM16 ? frames * 2u : format == AFX_PCM8 ? frames : (frames + 1u) / 2u;
     z->sample.loop = (split->control & CONTROL_LOOP) != 0;
     z->sample.loop_start = (uint16_t)loop_start; z->sample.loop_end = (uint16_t)loop_end;
-    z->dsp_send = (uint8_t)afx_read16(r + 2 * AFX_FIELD_DSP_SEND);
     for (uint32_t f = AFX_FIELD_ENV_AD; f < AFX_FIELD_COUNT; ++f) {
         z->setup_mask |= 1u << f;
         z->setup[f] = afx_read16(r + 2 * f);
     }
+    /* the levels as the driver plays them; zones are shared by their
+     * registers, which give the same levels */
+    z->setup[AFX_FIELD_DSP_SEND] = driver_send(z->setup[AFX_FIELD_DSP_SEND]);
+    z->setup[AFX_FIELD_DIRECT] = driver_direct(z->setup[AFX_FIELD_DIRECT]);
+    z->dsp_send = (uint8_t)z->setup[AFX_FIELD_DSP_SEND];
     programs->zones[s] = (int32_t)b->zone_count;
     *zone = b->zone_count++;
     return 0;

@@ -431,7 +431,11 @@ keys are down and those to come, and their key-offs wait until it comes up.
 CC123 keys off the voices it doesn't hold and CC120 all of them. CC121 resets
 expression and bend and lets the pedal up for the notes to come, while the
 voices it holds stay held. A flow keys off what the pedal still holds where
-its sequence ends. Tempo changes, references
+its sequence ends. A split's DSP send (IMXL) and direct level (DISDL) go
+through the driver's level table as at a port's level of 0, so a level of 1
+to 14 plays 3 to 9 dB louder than the split's registers hold. A port's effect
+level (`sdMidiSetFxLev`) and CC91 aren't in the flow; a game can move the
+flow's DSP-send lane instead. Tempo changes, references
 and step and gate extensions are followed, at 1000 ticks per second. A voice
 takes a free AICA channel, else the one that falls silent soonest (a steal).
 It holds the channel until its release ends, or until a one-shot sample ends.

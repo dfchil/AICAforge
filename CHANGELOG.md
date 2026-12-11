@@ -20,6 +20,8 @@ the commit history.
   The pan is the split's own moved by CC10, through Manatee's table. CC64
   holds voices as the driver's pedal does, until it comes up or, in a flow,
   until the sequence ends; CC123 leaves held voices sounding, CC120 doesn't.
+  A split's DSP send and direct level go through Manatee's level table, as at
+  a port's level of 0; CC91 and a port's effect level aren't followed.
   A sequence's loop plays as Manatee plays it: so many times more as copies
   in the flow, and forever as a song (`STEM_B_N.afm`) of continue joins that
   repeats once the loop's passes do. `afx_c_compile_song_payload_lanes()`
