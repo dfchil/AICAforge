@@ -22,6 +22,10 @@ the commit history.
   until the sequence ends; CC123 leaves held voices sounding, CC120 doesn't.
   A split's DSP send and direct level go through Manatee's level table, as at
   a port's level of 0; CC91 and a port's effect level aren't followed.
+  A voice's total level is Manatee's: velocity by the split's curve, CC7 and
+  CC11 multiply the room the split's own total level leaves, through the
+  driver's table at a port's middle volume, so a total level of 20 plays at 7
+  and CC7 100 at 17, where they played at 20 and 54.
   A sequence's loop plays as Manatee plays it: so many times more as copies
   in the flow, and forever as a song (`STEM_B_N.afm`) of continue joins that
   repeats once the loop's passes do. `afx_c_compile_song_payload_lanes()`

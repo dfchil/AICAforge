@@ -8,11 +8,12 @@
  * key and velocity, from the first such split of the layer. A split's
  * registers are the voice's AICA setup; its pitch follows the key from the
  * split's base note and fine tune and the channel's bend, its level the
- * velocity by the split's curve and the channel's volume and expression by
- * the bank's first curve, and its pan the split's own moved by the channel's,
- * through manatee.drv 2.02.08's table: a MIDI pan of 48 to 79 sounds in the
- * middle, and the side away from it falls a 3 dB step lower each 8, 8, 8, 4,
- * 4, 4, 2, 2, 2, 1, 1, 1, 1, 1 and 1 pans further out. */
+ * product of the velocity by the split's curve, the channel's volume and
+ * expression and the room the split's own total level leaves, as
+ * manatee.drv 2.02.08 maps it to a total level, and its pan the split's own
+ * moved by the channel's, through the driver's table: a MIDI pan of 48 to 79
+ * sounds in the middle, and the side away from it falls a 3 dB step lower
+ * each 8, 8, 8, 4, 4, 4, 2, 2, 2, 1, 1, 1, 1, 1 and 1 pans further out. */
 #include "afx_mlt_c.h"
 
 #include <aicaflow/codec.h>
@@ -149,17 +150,24 @@ static const uint32_t octave_steps[49] = {
     87480,  88752,  90043,  91353,  92682,  94030,  95398,  96785,  98193,  99621,
     101070, 102540, 104032, 105545, 107080, 108638, 110218, 111821, 113448, 115098,
     116772, 118470, 120194, 121942, 123715, 125515, 127341, 129193, 131072};
-/* the total level a velocity, volume or expression adds in a bank without
- * curves: 46 for each halving below 127 */
-static const uint8_t falls[128] = {
-    255, 255, 255, 249, 229, 215, 203, 192, 183, 176, 169, 162, 157, 151, 146, 142, 137, 133,
-    130, 126, 123, 119, 116, 113, 111, 108, 105, 103, 100, 98,  96,  94,  91,  89,  87,  86,
-    84,  82,  80,  78,  77,  75,  73,  72,  70,  69,  67,  66,  65,  63,  62,  61,  59,  58,
-    57,  56,  54,  53,  52,  51,  50,  49,  48,  47,  45,  44,  43,  42,  41,  40,  40,  39,
-    38,  37,  36,  35,  34,  33,  32,  32,  31,  30,  29,  28,  27,  27,  26,  25,  24,  24,
-    23,  22,  21,  21,  20,  19,  19,  18,  17,  17,  16,  15,  15,  14,  13,  13,  12,  11,
-    11,  10,  10,  9,   8,   8,   7,   7,   6,   5,   5,   4,   4,   3,   3,   2,   2,   1,
-    1,   0};
+/* the chip's total level for a linear level, 0 silent to 255 full:
+ * manatee.drv's table at 0x4f70 */
+static const uint8_t driver_totals[256] = {
+    255, 251, 247, 243, 239, 235, 231, 227, 223, 219, 215, 209, 203, 197, 193, 187, 183, 179,
+    177, 173, 169, 165, 163, 159, 157, 153, 151, 149, 147, 145, 143, 141, 139, 137, 135, 133,
+    131, 129, 127, 125, 123, 122, 121, 119, 117, 116, 115, 113, 111, 110, 109, 108, 107, 105,
+    103, 102, 101, 100, 99,  98,  97,  96,  95,  94,  93,  92,  91,  90,  89,  88,  87,  86,
+    85,  84,  83,  82,  81,  80,  79,  78,  77,  77,  76,  76,  75,  74,  73,  72,  71,  71,
+    70,  70,  69,  68,  67,  66,  65,  65,  64,  64,  63,  62,  61,  61,  60,  60,  59,  59,
+    58,  58,  57,  56,  55,  55,  54,  54,  53,  53,  52,  52,  51,  51,  50,  50,  49,  49,
+    48,  48,  47,  47,  46,  46,  45,  45,  44,  44,  43,  43,  42,  42,  41,  41,  40,  40,
+    39,  39,  38,  38,  37,  37,  36,  36,  35,  35,  35,  34,  34,  34,  33,  33,  32,  32,
+    31,  31,  30,  30,  29,  29,  29,  28,  28,  28,  27,  27,  27,  26,  26,  26,  25,  25,
+    24,  24,  23,  23,  23,  22,  22,  22,  21,  21,  21,  20,  20,  20,  19,  19,  19,  18,
+    18,  18,  17,  17,  17,  16,  16,  16,  15,  15,  15,  14,  14,  14,  13,  13,  13,  13,
+    12,  12,  12,  12,  11,  11,  11,  10,  10,  10,  9,   9,   9,   8,   8,   8,   7,   7,
+    7,   7,   6,   6,   6,   6,   5,   5,   5,   5,   4,   4,   4,   4,   3,   3,   2,   2,
+    1,   1,   0,   0};
 /* the runs of MIDI pans, out from the middle's, that give each step of DIRECT's pan */
 static const uint8_t pan_runs[PAN_STEPS] = {8, 8, 8, 4, 4, 4, 2, 2, 2, 1, 1, 1, 1, 1, 1};
 /* the share of an octave each quarter of the four rates in which a decay's
@@ -508,25 +516,21 @@ failed:
 
 /* Levels, pitches and times, as the driver sets them. */
 
-static int32_t level_fall(const programs_t *programs, uint32_t curve, int32_t x) {
-    if (x < 0) x = 0; else if (x > MIDI_MAX) x = MIDI_MAX;
-    if (!programs->curve_count) return falls[x];
-    if (curve >= programs->curve_count) curve = 0;
-    int32_t level = programs->curves[curve * CURVE + (uint32_t)x];
-    /* a level past 127 would take the gain past full scale */
-    return 2 * (MIDI_MAX - (level > MIDI_MAX ? MIDI_MAX : level));
-}
+static uint32_t midi(int32_t x) { return x < 0 ? 0u : x > MIDI_MAX ? (uint32_t)MIDI_MAX : (uint32_t)x; }
 
-/* level once add, in 255ths of the room between level and 255, is added */
-static int32_t level_add(int32_t level, int32_t add) { return level + add * (255 - level) / 255; }
-
+/* the MIX word as the driver writes it at a note's start and as CC7 or CC11
+ * moves it: linear in volume times expression, in the velocity by the
+ * split's curve, and in the room the split's own total level leaves, looked
+ * up in the driver's table, at a port's middle volume. A bank without
+ * curves has the identity */
 static uint16_t mix_word(const programs_t *programs, const voice_t *voice, const channel_t *channel) {
     const split_t *split = voice->split;
-    int32_t total = split->mix >> MIX_TOTAL_SHIFT;
-    total = level_add(total, level_fall(programs, split->curve, voice->velocity));
-    total = level_add(total, level_fall(programs, 0, channel->volume));
-    total = level_add(total, level_fall(programs, 0, channel->expression));
-    return (uint16_t)((uint32_t)total << MIX_TOTAL_SHIFT | (split->mix & MIX_LOW));
+    uint32_t velocity = midi(voice->velocity), curve = split->curve < programs->curve_count ? split->curve : 0;
+    uint32_t level = programs->curve_count ? programs->curves[curve * CURVE + velocity] : velocity;
+    uint32_t ve = ((midi(channel->volume) + 1u) * (midi(channel->expression) + 1u) - 1u) >> 7;
+    /* the driver keeps the low byte, which a curve past 127 wraps */
+    uint32_t linear = (((level + 1u) * (ve + 1u) * (256u - (split->mix >> MIX_TOTAL_SHIFT)) - 1u) >> 14) & 255u;
+    return (uint16_t)((uint32_t)driver_totals[linear] << MIX_TOTAL_SHIFT | (split->mix & MIX_LOW));
 }
 
 /* The MIDI pan the driver reads a split's own pan as: the middle of its run. */
