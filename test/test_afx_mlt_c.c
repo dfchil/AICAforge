@@ -48,8 +48,11 @@ static void build(void) {
     layer(0x80, SPLIT_A); layer(0x90, SPLIT_A); layer(0xa0, SPLIT_B); layer(0xb0, SPLIT_NOISE);
     split(SPLIT_A, 0x0000, SAMPLE_A, 0, 99, 127, 0x0020);
     split(SPLIT_B, 0x0200, SAMPLE_B, 10, 49, 59, 0x1020);
-    /* B's own pan: 5 steps right, which the driver reads as a MIDI pan of 110 */
-    afx_write16(bank + SPLIT_B + 2 * AFX_FIELD_DIRECT, 0x0f05);
+    /* B's own pan: 5 steps right, which the driver reads as a MIDI pan of 110;
+     * its direct level 8 and its send of 7 to mixer input 3, which the
+     * driver's table plays at 10 */
+    afx_write16(bank + SPLIT_B + 2 * AFX_FIELD_DIRECT, 0x0805);
+    afx_write16(bank + SPLIT_B + 2 * AFX_FIELD_DSP_SEND, 0x0073);
     split(SPLIT_NOISE, 0x0400, SAMPLE_A, 0, 99, 127, 0x0020);
     for (uint32_t i = 0; i < 150; ++i) afx_write16(bank + SAMPLE_A + 2 * i, (uint16_t)(i * 300));
 
@@ -265,13 +268,17 @@ int main(void) {
     assert(header.stream_offset == 2u * AFX_SETUP_BYTES + ((report.channels + 3u) & ~3u));
     for (uint32_t c = 0; c < header.required_channels; ++c)
         assert(out.afx[header.image_offset + 2u * AFX_SETUP_BYTES + c] == 0);
-    /* each split's registers as a setup, its sample where it lies in the bank */
+    /* each split's registers as a setup, its sample where it lies in the bank;
+     * its send and direct levels through the driver's table: A's send of 4
+     * plays at 6 and its direct level of 15 at 15, B's 7 and 8 at 10 */
     const uint8_t *setups = out.afx + header.image_offset, *relocations = out.afx + header.relocations_offset;
     uint32_t offsets[2] = {SPLIT_A, SPLIT_B}, samples[2] = {SAMPLE_A, SAMPLE_B}, sample_bytes[2] = {200, 100};
+    const uint16_t sends[2] = {0x0060, 0x00a3}, directs[2] = {0x0f00, 0x0a05};
     for (uint32_t s = 0; s < 2; ++s) {
         const uint8_t *setup = setups + s * AFX_SETUP_BYTES;
         for (uint32_t f = AFX_FIELD_LOOP_START; f < AFX_FIELD_COUNT; ++f)
-            assert(afx_read16(setup + 2 * f) == afx_read16(bank + offsets[s] + 2 * f));
+            assert(afx_read16(setup + 2 * f) == (f == AFX_FIELD_DSP_SEND ? sends[s] : f == AFX_FIELD_DIRECT ? directs[s] :
+                                                 afx_read16(bank + offsets[s] + 2 * f)));
         assert((afx_read16(setup) & 0x0200) == (afx_read16(bank + offsets[s]) & 0x0200));
         assert(afx_read32(relocations + 12 * s + 4) == samples[s] && afx_read32(relocations + 12 * s + 8) == sample_bytes[s]);
     }
@@ -293,8 +300,10 @@ int main(void) {
     assert(a && b && a->event.setup == 0 && b->event.setup == 1);
     assert(a->event.channel != note->event.channel && b->event.channel != a->event.channel);
     assert(a->values[AFX_FIELD_PITCH] == (uint16_t)(15u << 11) && (b->values[AFX_FIELD_MIX] >> 8) > 0x10);
-    /* at the channel's pan of 40: A a step left, and B's 110 moved to 86, a step right */
-    assert(a->values[AFX_FIELD_DIRECT] == 0x0f11 && b->values[AFX_FIELD_DIRECT] == 0x0f01);
+    /* at the channel's pan of 40: A a step left, and B's 110 moved to 86, a
+     * step right, at B's direct level of 8 as the driver plays it, 10 */
+    assert(a->values[AFX_FIELD_DIRECT] == 0x0f11 && b->values[AFX_FIELD_DIRECT] == 0x0a01);
+    assert(!(b->event.mask & (1u << AFX_FIELD_DSP_SEND)) || b->values[AFX_FIELD_DSP_SEND] == 0x00a3);
     /* step 48 and the referenced note at 304 */
     assert(find(played, count, AFX_OP_NOTE, 50, 0) && find(played, count, AFX_OP_NOTE, 315, 0));
     assert(!find(played, count, AFX_OP_NOTE, 315, 1));
